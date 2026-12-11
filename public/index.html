@@ -1478,8 +1478,8 @@
             <p style="color:var(--muted);font-size:13px;margin-bottom:12px;">Anyone outside this list gets “This IP is not allowed.” The extension and uniqbd.com orders must also come from a listed IP. The IP you are using now cannot be removed.</p>
             <form id="ipForm" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px;">
               <div class="field" style="flex:1;min-width:180px;margin:0;">
-                <label for="ipNew">Add an IP</label>
-                <input type="text" id="ipNew" inputmode="decimal" autocomplete="off" placeholder="103.114.38.186" maxlength="15" />
+                <label for="ipNew">Add an IP or range</label>
+                <input type="text" id="ipNew" autocomplete="off" placeholder="103.114.38.186 or 103.114.38.0/24" maxlength="18" />
               </div>
               <button type="submit" class="btn btn-primary">Add IP</button>
             </form>

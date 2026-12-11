@@ -381,22 +381,8 @@ function num(value) {
   return Number.isFinite(n) ? n : 0;
 }
 
-const DEFAULT_ALLOWED_IPS = [
-  '103.114.38.186',
-  '103.114.38.210',
-  '103.114.38.211',
-  '103.114.38.212',
-  '103.114.38.213',
-  '103.114.38.214',
-  '103.114.38.215',
-  '103.114.38.216',
-  '103.114.38.217',
-  '103.114.38.218',
-  '103.114.38.219',
-  '103.114.38.220',
-  '103.114.38.221',
-  '103.114.38.222',
-];
+// Whole office network (103.114.38.0 - 103.114.38.255), including this server.
+const DEFAULT_ALLOWED_IPS = ['103.114.38.0/24'];
 
 function normalizeIp(value) {
   let ip = String(value || '').trim();
@@ -412,6 +398,34 @@ function validIpv4(ip) {
   const parts = String(ip || '').split('.');
   if (parts.length !== 4) return false;
   return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255 && String(Number(part)) === part);
+}
+
+function ipv4ToInt(ip) {
+  return ip.split('.').reduce((n, part) => n * 256 + Number(part), 0);
+}
+
+function intToIpv4(n) {
+  return [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join('.');
+}
+
+// A whitelist entry may be one IPv4 address or a range such as 103.114.38.0/24.
+// Ranges wider than /16 are refused so one typo cannot open the desk to everyone.
+function parseIpRange(value) {
+  const m = String(value || '').trim().match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+  if (!m || !validIpv4(m[1])) return null;
+  const bits = Number(m[2]);
+  if (bits < 16 || bits > 32) return null;
+  const size = 2 ** (32 - bits);
+  const start = Math.floor(ipv4ToInt(m[1]) / size) * size;
+  return { start, size, text: intToIpv4(start) + '/' + bits };
+}
+
+function ipMatchesEntry(ip, entry) {
+  if (ip === entry) return true;
+  const range = parseIpRange(entry);
+  if (!range || !validIpv4(ip)) return false;
+  const n = ipv4ToInt(ip);
+  return n >= range.start && n < range.start + range.size;
 }
 
 function clientIp(req) {
@@ -445,7 +459,7 @@ function ipAllowed(req) {
   const ip = clientIp(req);
   if (isLoopback(ip)) return true;
   try {
-    return Boolean(pgOne(`SELECT id FROM ip_whitelist WHERE ip = ${sqlString(ip)} LIMIT 1`));
+    return pgJson('SELECT ip FROM ip_whitelist').some((row) => ipMatchesEntry(ip, String(row.ip || '')));
   } catch (err) {
     console.error('ip check:', dbError(err));
     return false;
@@ -458,12 +472,18 @@ function listWhitelist(currentIp) {
 }
 
 function addWhitelistIp(ip) {
-  const clean = normalizeIp(ip);
-  if (!validIpv4(clean) || isLoopback(clean)) return { ok: false, error: 'Enter a valid IP address.' };
+  let clean = normalizeIp(ip);
+  if (clean.includes('/')) {
+    const range = parseIpRange(clean);
+    if (!range) return { ok: false, error: 'Enter a range like 103.114.38.0/24 (from /16 to /32).' };
+    clean = range.text;
+  } else if (!validIpv4(clean) || isLoopback(clean)) {
+    return { ok: false, error: 'Enter a valid IP address or range.' };
+  }
   const count = pgOne('SELECT COUNT(*)::int AS n FROM ip_whitelist') || {};
   if (num(count.n) >= 100) return { ok: false, error: 'The whitelist is full.' };
   const existing = pgOne(`SELECT id FROM ip_whitelist WHERE ip = ${sqlString(clean)} LIMIT 1`);
-  if (existing) return { ok: false, error: 'This IP is already on the list.' };
+  if (existing) return { ok: false, error: 'This IP or range is already on the list.' };
   pg(`INSERT INTO ip_whitelist (ip) VALUES (${sqlString(clean)})`);
   return { ok: true };
 }
@@ -471,7 +491,10 @@ function addWhitelistIp(ip) {
 function removeWhitelistIp(id, currentIp) {
   const row = pgOne(`SELECT id, ip FROM ip_whitelist WHERE id = ${Number(id)} LIMIT 1`);
   if (!row) return { ok: false, error: 'IP not found.' };
-  if (row.ip === currentIp) return { ok: false, error: 'You are using this IP. It stays on the list.' };
+  const others = pgJson(`SELECT ip FROM ip_whitelist WHERE id <> ${Number(id)}`);
+  if (ipMatchesEntry(currentIp, String(row.ip || '')) && !others.some((o) => ipMatchesEntry(currentIp, String(o.ip || '')))) {
+    return { ok: false, error: 'You are using this IP. It stays on the list.' };
+  }
   const count = pgOne('SELECT COUNT(*)::int AS n FROM ip_whitelist') || {};
   if (num(count.n) <= 1) return { ok: false, error: 'Keep at least one IP on the list.' };
   pg(`DELETE FROM ip_whitelist WHERE id = ${Number(id)}`);
