@@ -1364,6 +1364,8 @@
           <div class="pkg-pick-label" id="pkgPickLabel">Select a package</div>
           <div class="pkg-grid" id="pkgCards"></div>
         </div>
+        <div class="card" id="tokenPickHint" style="color:var(--muted);">Click a game above to see its packages and tokens.</div>
+        <div id="tokenGameBody" class="hidden">
         <div class="token-focus">
           <div>
             <div class="pkg-pick-label" id="tokenGameName">Showing tokens for</div>
@@ -1430,6 +1432,7 @@
               <tbody id="vouchersListBody"></tbody>
             </table>
           </div>
+        </div>
         </div>
       </section>
 
@@ -2190,9 +2193,8 @@
     let stockTokens = [];
     let tokensLoaded = false;
     let tokenGames = [];
-    let selectedTokenGame = localStorage.getItem('uniqbd_token_game') || '';
+    let selectedTokenGame = ''; // no game is picked until staff click one
     let selectedPackageCode = '';
-    let tokenGameOpen = false; // packages stay hidden until a game is clicked
     let tokenStateFilter = 'all';
 
     function packageGame(p) {
@@ -2261,22 +2263,23 @@
     function renderPackageCards(packages) {
       deskPackages = packages || [];
       const games = gameList();
-      // Packages may not be loaded yet; keep the saved game until they are.
-      if (games.length && !games.some((g) => g.code === selectedTokenGame)) selectedTokenGame = games[0].code;
+      // A game that is no longer there is let go (packages may still be loading, so wait for them).
+      if (selectedTokenGame && games.length && !games.some((g) => g.code === selectedTokenGame)) selectedTokenGame = '';
       const gamePackages = deskPackages.filter((p) => packageGame(p) === selectedTokenGame);
       if (selectedPackageCode && games.length && !gamePackages.some((p) => p.package_code === selectedPackageCode)) selectedPackageCode = '';
 
       document.getElementById('tokenGameTabs').innerHTML = games.map((g) => {
         const c = tokenCounts((v) => tokenGame(v) === g.code, deskPackages.filter((p) => packageGame(p) === g.code));
         const on = g.code === selectedTokenGame;
-        const open = on && tokenGameOpen;
-        return `<button type="button" class="game-tab${on ? ' is-on' : ''}${open ? ' is-open' : ''}" data-game="${esc(g.code)}"`
-          + ` aria-expanded="${open}" title="${open ? 'Hide packages' : 'Show packages'}">${gameMark(g)}`
+        return `<button type="button" class="game-tab${on ? ' is-on is-open' : ''}" data-game="${esc(g.code)}"`
+          + ` aria-expanded="${on}" title="${on ? 'Close this game' : 'Show packages and tokens'}">${gameMark(g)}`
           + `<span class="game-tab-text"><b>${esc(g.name)}</b><span><span class="game-avail">${c.available} available</span>`
           + `${c.held ? ' · ' + c.held + ' in use' : ''} · ${c.used} used</span></span>`
           + '<svg class="ico ico-sm game-chev" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg></button>';
       }).join('') || '<div class="card" style="color:var(--muted);">No games yet. Add a product first.</div>';
-      document.getElementById('tokenPkgPick').classList.toggle('hidden', !tokenGameOpen || !gamePackages.length);
+      document.getElementById('tokenPkgPick').classList.toggle('hidden', !selectedTokenGame || !gamePackages.length);
+      document.getElementById('tokenGameBody').classList.toggle('hidden', !selectedTokenGame);
+      document.getElementById('tokenPickHint').classList.toggle('hidden', Boolean(selectedTokenGame) || !games.length);
 
       const allOn = !selectedPackageCode;
       const all = tokenCounts((v) => tokenGame(v) === selectedTokenGame, gamePackages);
@@ -2355,7 +2358,7 @@
       document.getElementById('tokenAddTitle').textContent = pkg ? 'Add ' + (game ? game.name + ' · ' : '') + title + ' tokens' : 'Add tokens';
       document.getElementById('tokenAddNote').textContent = pkg
         ? 'These tokens are saved for ' + (game ? game.name + ', ' : '') + title + ' only.'
-        : 'Click a game above, then pick its package. New tokens are saved for that package only.';
+        : 'Pick a package above. New tokens are saved for that package only.';
       const pkgSelect = document.getElementById('vPkgCode');
       if (pkg && [...pkgSelect.options].some((opt) => opt.value === pkg.package_code)) pkgSelect.value = pkg.package_code;
       document.getElementById('tokenListTitle').textContent = (game ? game.name + ' · ' : '') + title;
@@ -2979,15 +2982,9 @@
       const tab = e.target.closest('.game-tab');
       if (!tab) return;
       const game = tab.dataset.game || '';
-      if (game === selectedTokenGame) {
-        // The open game's tab opens or closes its packages.
-        tokenGameOpen = !tokenGameOpen;
-      } else {
-        selectedTokenGame = game;
-        localStorage.setItem('uniqbd_token_game', selectedTokenGame);
-        selectedPackageCode = '';
-        tokenGameOpen = true;
-      }
+      // Clicking the open game closes it; clicking another game opens that one.
+      selectedTokenGame = game === selectedTokenGame ? '' : game;
+      selectedPackageCode = '';
       renderPackageCards(deskPackages);
     });
 
