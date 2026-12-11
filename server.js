@@ -1498,7 +1498,7 @@ function uniqbdLink() {
   const webhookReady = webhookUrl === expectedWebhook;
   return {
     shop: 'uniqbd.com',
-    api_url: 'https://ff.uniqbd.com/api/reseller/v1/order',
+    api_url: 'https://manage.uniqbd.com/api/reseller/v1/order',
     webhook_url: webhookUrl,
     webhook_expected: expectedWebhook,
     api_key_saved: flagOn(reseller.api_key_saved),
@@ -1924,7 +1924,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/health') {
-    return sendJson(res, 200, { ok: true, host: 'ff.uniqbd.com' });
+    return sendJson(res, 200, { ok: true, host: 'manage.uniqbd.com' });
   }
 
   if (pathname === '/admin-api/login' && req.method === 'POST') {
@@ -2336,6 +2336,6 @@ server.listen(port, host, () => {
   } catch (err) {
     console.error('cancel stuck orders:', dbError(err));
   }
-  console.log('ff.uniqbd.com listening on http://' + host + ':' + port);
+  console.log('manage.uniqbd.com listening on http://' + host + ':' + port);
   scheduleDailyBackup();
 });

@@ -14,7 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function refreshUI() {
     chrome.storage.local.get(['extKey', 'autoListen', 'activeTask', 'lastLog'], (res) => {
-      apiBaseEl.value = 'https://ff.uniqbd.com';
+      apiBaseEl.value = 'https://manage.uniqbd.com';
       if (res.extKey) extKeyEl.value = res.extKey;
       autoListenEl.checked = Boolean(res.autoListen);
       const text = res.activeTask
@@ -28,10 +28,10 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('saveBtn').addEventListener('click', () => {
     chrome.storage.local.set(
       {
-        apiBase: 'https://ff.uniqbd.com',
+        apiBase: 'https://manage.uniqbd.com',
         extKey: extKeyEl.value.trim(),
         autoListen: autoListenEl.checked,
-        lastLog: 'Connecting to ff.uniqbd.com...',
+        lastLog: 'Connecting to manage.uniqbd.com...',
       },
       () => {
         chrome.runtime.sendMessage({ type: 'CHECK_CONNECTION' }, () => refreshUI());

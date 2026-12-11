@@ -1,4 +1,4 @@
-const DEFAULT_API_BASE = 'https://ff.uniqbd.com';
+const DEFAULT_API_BASE = 'https://manage.uniqbd.com';
 const GARENA_SHOP_URL = 'https://shop.garena.my/?channel=202953';
 let pollChain = Promise.resolve();
 
@@ -160,7 +160,7 @@ async function pingDesk(st) {
     }
     return { ok: true };
   } catch (_) {
-    return { ok: false, error: 'Cannot reach ff.uniqbd.com' };
+    return { ok: false, error: 'Cannot reach manage.uniqbd.com' };
   }
 }
 
@@ -239,7 +239,7 @@ async function pollNextOrderNow(force = false) {
   }
 
   if (!force && (!st.autoListen || st.activeTask)) {
-    if (!st.activeTask) await chrome.storage.local.set({ lastLog: 'Connected to ff.uniqbd.com' });
+    if (!st.activeTask) await chrome.storage.local.set({ lastLog: 'Connected to manage.uniqbd.com' });
     return { ok: true, connected: true, skipped: true };
   }
 

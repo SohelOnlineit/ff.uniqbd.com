@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "UniQbd",
-  "version": "1.4.13",
-  "description": "Connects ff.uniqbd.com with Garena Shop & UniPin for operator-assisted Free Fire fulfillment (patient page-load waits, slow-network safe, auto-closes tab & clears Garena and UniPin cookies).",
+  "version": "1.4.14",
+  "description": "Connects manage.uniqbd.com with Garena Shop & UniPin for operator-assisted Free Fire fulfillment (patient page-load waits, slow-network safe, auto-closes tab & clears Garena and UniPin cookies).",
   "permissions": [
     "storage",
     "tabs",
@@ -11,7 +11,7 @@
     "browsingData"
   ],
   "host_permissions": [
-    "https://ff.uniqbd.com/*",
+    "https://manage.uniqbd.com/*",
     "https://shop.garena.my/*",
     "https://*.garena.my/*",
     "https://*.garena.com/*",
