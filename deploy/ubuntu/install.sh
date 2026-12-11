@@ -33,10 +33,19 @@ systemctl enable "${SERVICE}"
 systemctl restart "${SERVICE}"
 
 echo "==> nginx snippet"
-# The aaPanel site file includes this snippet (see README); its SSL lines are left alone.
+# Site file keeps aaPanel's certificate paths; PHP/static rules are replaced by the proxy.
 install -d -m 755 /www/server/panel/vhost/nginx/manage-uniqbd
 install -m 644 "${SCRIPT_DIR}/nginx-${DOMAIN}.snippet.conf" /www/server/panel/vhost/nginx/manage-uniqbd/proxy.conf
-"${NGINX_BIN}" -t
+SITE_CONF="${NGINX_VHOST_DIR}/${DOMAIN}.conf"
+[[ -f "${SITE_CONF}" ]] || { echo "Add the site ${DOMAIN} with SSL in aaPanel first" >&2; exit 1; }
+[[ -f "/root/${DOMAIN}.conf.aapanel" ]] || cp -a "${SITE_CONF}" "/root/${DOMAIN}.conf.aapanel"
+cp -a "${SITE_CONF}" "/root/${DOMAIN}.conf.bak"
+install -m 644 "${SCRIPT_DIR}/aapanel-site.conf" "${SITE_CONF}"
+if ! "${NGINX_BIN}" -t; then
+  echo "nginx test failed; putting the old site file back" >&2
+  cp -a "/root/${DOMAIN}.conf.bak" "${SITE_CONF}"
+  exit 1
+fi
 "${NGINX_BIN}" -s reload
 
 sleep 3
