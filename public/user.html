@@ -235,10 +235,10 @@
       <!-- INSTANT AUTO TOP-UP VIA PAY.UNIQBD.COM -->
       <section class="topup-bar">
         <div>
-          <div style="font-size:15px;font-weight:800;color:var(--text);">⚡ Instant Automated Wallet Top-Up (bKash / Nagad / Rocket / Upay)</div>
-          <div style="font-size:12px;color:var(--muted);margin-top:2px;">Powered by <b>pay.uniqbd.com</b> — Balance is credited automatically right after payment!</div>
+          <div style="font-size:15px;font-weight:800;color:var(--text);">Wallet Top-Up</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px;">Send money to UniQbd, then ask the admin to add it to your wallet. Every order takes its price from the wallet; a cancelled order gives the money back.</div>
         </div>
-        <form id="topupForm" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <form id="topupForm" class="hidden" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn btn-sm" onclick="document.getElementById('topupAmt').value=250">250৳</button>
           <button type="button" class="btn btn-sm" onclick="document.getElementById('topupAmt').value=500">500৳</button>
           <button type="button" class="btn btn-sm" onclick="document.getElementById('topupAmt').value=1000">1000৳</button>
@@ -260,13 +260,13 @@
       <div id="tab-prices">
         <div class="card">
           <div class="card-head">
-            <div class="card-title">Your Assigned Free Fire Diamond Price List (BDT)</div>
+            <div class="card-title">Your Free Fire Price List (BDT) · BD region only</div>
             <span style="font-size:12px;color:var(--muted);">Use <code>package_code</code> when calling our API</span>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Package Name</th><th>Package Code</th><th>Diamonds</th><th>Your Price (BDT)</th><th>Availability</th></tr>
+                <tr><th>Package Name</th><th>Package Code</th><th>Region</th><th>Diamonds</th><th>Your Price (BDT)</th><th>Availability</th></tr>
               </thead>
               <tbody id="pricesBody"></tbody>
             </table>
@@ -292,7 +292,7 @@
       <!-- TAB 3: TOPUP & WALLET HISTORY -->
       <div id="tab-wallet" class="hidden">
         <div class="card">
-          <div class="card-head"><div class="card-title">Automated Top-Up Deposits (pay.uniqbd.com)</div></div>
+          <div class="card-head"><div class="card-title">Top-Ups</div></div>
           <div class="table-wrap">
             <table>
               <thead>
@@ -459,6 +459,12 @@ echo json_encode(['ok' => true]);</pre>
       return res.json();
     }
 
+    function esc(value) {
+      return String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
     function fmtAgo(ts) {
       if (!ts) return 'Never';
       const sec = Math.max(0, Math.floor((Date.now() - Number(ts)) / 1000));
@@ -601,9 +607,10 @@ X-API-Secret: YOUR_API_SECRET`;
           : '<span class="pill pill-amber">Contact Admin</span>';
         return `
         <tr style="${isActive ? '' : 'opacity:0.6;'}">
-          <td><b>${pkg.name}</b></td>
-          <td class="mono">${pkg.package_code}</td>
-          <td>${pkg.diamonds} 💎</td>
+          <td><b>${esc(pkg.name)}</b></td>
+          <td class="mono">${esc(pkg.package_code)}</td>
+          <td><span class="pill pill-green">${esc(pkg.region || 'BD')}</span></td>
+          <td>${esc(pkg.diamonds)} 💎</td>
           <td><b style="color:var(--accent);font-size:15px;">${pkg.price_bdt > 0 ? pkg.price_bdt + ' BDT' : 'Not Set'}</b></td>
           <td>${statusHtml}</td>
         </tr>
@@ -612,14 +619,14 @@ X-API-Secret: YOUR_API_SECRET`;
 
       document.getElementById('ordersBody').innerHTML = d.orders.length ? d.orders.map((o) => `
         <tr>
-          <td class="mono"><b>${o.order_id || o.internal_ref}</b></td>
-          <td class="mono">${o.player_uid}</td>
-          <td>${o.package_name} ×${o.quantity}</td>
-          <td style="color:#f87171;font-weight:700;">-${o.order_price_bdt} BDT</td>
-          <td style="color:var(--accent);font-weight:700;">${o.balance_after !== null && o.balance_after !== undefined ? `${o.balance_after} BDT` : '-'}</td>
-          <td><span class="pill ${o.status === 'COMPLETED' ? 'pill-green' : o.status === 'CANCELLED' ? 'pill-red' : 'pill-amber'}">${o.status}</span></td>
-          <td class="mono">${o.webhook_status || '-'}</td>
-          <td style="font-size:11px;color:var(--muted);">${o.created_at}</td>
+          <td class="mono"><b>${esc(o.order_id || o.internal_ref)}</b></td>
+          <td class="mono">${esc(o.player_uid)}</td>
+          <td>${esc(o.package_name)} ×${esc(o.quantity)}</td>
+          <td style="color:#f87171;font-weight:700;">-${esc(o.order_price_bdt)} BDT</td>
+          <td style="color:var(--accent);font-weight:700;">${o.balance_after !== null && o.balance_after !== undefined ? `${esc(o.balance_after)} BDT` : '-'}</td>
+          <td><span class="pill ${o.status === 'COMPLETED' ? 'pill-green' : (o.status === 'CANCELLED' || o.status === 'LOGIN_FAILED') ? 'pill-red' : 'pill-amber'}">${esc(o.status)}</span></td>
+          <td class="mono">${esc(o.webhook_status || '-')}</td>
+          <td style="font-size:11px;color:var(--muted);">${esc(o.created_at)}</td>
         </tr>
       `).join('') : '<tr><td colspan="8" style="color:var(--muted);">No orders yet.</td></tr>';
 
@@ -633,16 +640,16 @@ X-API-Secret: YOUR_API_SECRET`;
           <td style="font-size:11px;color:var(--muted);">${t.created_at}</td>
           <td>${t.status !== 'COMPLETED' ? `<button class="btn btn-sm" onclick="verifyTopup('${t.topup_ref}')">Verify</button>` : '✓'}</td>
         </tr>
-      `).join('') : '<tr><td colspan="7" style="color:var(--muted);">No top-ups yet.</td></tr>';
+      `).join('') : '<tr><td colspan="7" style="color:var(--muted);">Top-ups the admin adds show in the wallet history below.</td></tr>';
 
       document.getElementById('ledgerBody').innerHTML = d.ledger.length ? d.ledger.map((l) => `
         <tr>
-          <td><span class="pill ${l.amount_bdt >= 0 ? 'pill-green' : 'pill-red'}">${l.type}</span></td>
-          <td style="font-weight:700;color:${l.amount_bdt >= 0 ? '#34d399' : '#f87171'};">${l.amount_bdt >= 0 ? '+' : ''}${l.amount_bdt} BDT</td>
-          <td><b>${l.balance_after} BDT</b></td>
-          <td class="mono">${l.reference || '-'}</td>
-          <td style="font-size:12px;color:var(--muted);">${l.note || '-'}</td>
-          <td style="font-size:11px;color:var(--muted);">${l.created_at}</td>
+          <td><span class="pill ${l.amount_bdt >= 0 ? 'pill-green' : 'pill-red'}">${esc(l.type)}</span></td>
+          <td style="font-weight:700;color:${l.amount_bdt >= 0 ? '#34d399' : '#f87171'};">${l.amount_bdt >= 0 ? '+' : ''}${esc(l.amount_bdt)} BDT</td>
+          <td><b>${esc(l.balance_after)} BDT</b></td>
+          <td class="mono">${esc(l.reference || '-')}</td>
+          <td style="font-size:12px;color:var(--muted);">${esc(l.note || '-')}</td>
+          <td style="font-size:11px;color:var(--muted);">${esc(l.created_at)}</td>
         </tr>
       `).join('') : '<tr><td colspan="6" style="color:var(--muted);">No ledger entries yet.</td></tr>';
       } finally {

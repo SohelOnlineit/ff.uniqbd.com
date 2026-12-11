@@ -246,7 +246,7 @@
             <thead>
               <tr>
                 <th>Shop &amp; Username</th>
-                <th>Wallet Balance (BDT)</th>
+                <th>Wallet (BDT)</th>
                 <th>Prices Set</th>
                 <th>Orders</th>
                 <th>Telegram</th>
@@ -281,7 +281,7 @@
         <!-- TAB 1: CUSTOM DIAMOND PRICES -->
         <div id="tab-prices">
           <p style="font-size:13px;color:var(--muted);margin-bottom:12px;">
-            Set the exact BDT selling price for this reseller. Whenever their website places an order, this exact BDT price will be deducted from their wallet upon completion. (Set <b>0</b> to disable a package for this reseller.)
+            Free Fire <b>BD (Bangladesh) region</b> only. Set the BDT price for this reseller. The price is taken from their wallet when the order is placed, and given back if the order is cancelled. A package with price <b>0</b> cannot be ordered by a wallet shop.
           </p>
           <form id="pricesForm">
             <div class="table-wrap">
@@ -325,7 +325,7 @@
           <div style="display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;align-items:center;">
             <select id="testPkg" style="padding:7px;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);"></select>
             <input type="text" id="testUid" placeholder="Player UID (e.g. 123456789)" style="padding:7px 10px;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--border);" />
-            <button class="btn btn-sm" onclick="sendTestOrder()">Simulate Test Order</button>
+            <button class="btn btn-sm" onclick="sendTestOrder()">Send Test Order</button>
           </div>
           <div class="table-wrap">
             <table>
@@ -362,6 +362,13 @@
                 <div class="field"><label>Shop Name</label><input type="text" id="edShop" required /></div>
                 <div class="field"><label>Webhook URL</label><input type="url" id="edWebhook" placeholder="https://theirstore.com/api/webhook" /></div>
                 <div class="field"><label>Reset Password (Optional)</label><input type="text" id="edPass" placeholder="Leave blank to keep" /></div>
+                <div class="field">
+                  <label>Payment</label>
+                  <select id="edWallet">
+                    <option value="1">Pay from wallet (price needed)</option>
+                    <option value="0">No wallet (orders not charged)</option>
+                  </select>
+                </div>
                 <div class="field">
                   <label>Account Status</label>
                   <select id="edActive">
@@ -413,12 +420,17 @@
     }
 
     async function api(url, opts = {}) {
-      const res = await fetch(url, {
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        ...opts,
-      });
-      return res.json();
+      const headers = { 'Content-Type': 'application/json' };
+      const token = localStorage.getItem('uniqbd_admin_token') || '';
+      if (token) headers.Authorization = 'Bearer ' + token;
+      const res = await fetch(url, { ...opts, headers });
+      return res.json().catch(() => ({ ok: false, error: 'Server error' }));
+    }
+
+    function esc(value) {
+      return String(value === null || value === undefined ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     function fmtAgo(ts) {
@@ -433,12 +445,14 @@
       if (st === 'COMPLETED') return '<span class="pill pill-green">COMPLETED</span>';
       if (st === 'CANCELLED') return '<span class="pill pill-red">CANCELLED</span>';
       if (st === 'PROCESSING') return '<span class="pill pill-red">MANUAL REQUIRED</span>';
-      return `<span class="pill pill-amber">${st}</span>`;
+      if (st === 'LOGIN_FAILED') return '<span class="pill pill-red">LOGIN FAILED</span>';
+      return `<span class="pill pill-amber">${esc(st)}</span>`;
     }
 
     async function checkAuth() {
       const r = await api('/admin-api/me');
       if (r.ok) {
+        if (r.token) localStorage.setItem('uniqbd_admin_token', r.token);
         document.getElementById('loginView').classList.add('hidden');
         document.getElementById('appView').classList.remove('hidden');
         loadOverview();
@@ -455,16 +469,18 @@
         }),
       });
       if (r.ok) {
+        if (r.token) localStorage.setItem('uniqbd_admin_token', r.token);
         document.getElementById('loginView').classList.add('hidden');
         document.getElementById('appView').classList.remove('hidden');
         loadOverview();
       } else {
-        document.getElementById('loginErr').textContent = r.error || 'Login failed';
+        document.getElementById('loginErr').textContent = r.error || 'Wrong ID or password.';
       }
     });
 
     async function logout() {
       await api('/admin-api/logout', { method: 'POST' });
+      localStorage.removeItem('uniqbd_admin_token');
       location.reload();
     }
 
@@ -491,8 +507,8 @@
       const tbody = document.getElementById('resellersBody');
       tbody.innerHTML = d.resellers.length ? d.resellers.map((r) => `
         <tr>
-          <td><b>${r.shop_name}</b><br><small class="mono" style="color:var(--muted);">@${r.username}</small></td>
-          <td><b style="color:var(--accent);font-size:15px;">${r.wallet_balance} BDT</b><br><small style="color:var(--muted);">Avail: ${r.available_bdt} BDT</small></td>
+          <td><b>${esc(r.shop_name)}</b>${r.home_shop ? ' <span class="pill pill-blue">Own shop</span>' : ''}<br><small class="mono" style="color:var(--muted);">@${esc(r.username)}</small></td>
+          <td>${r.pay_from_wallet ? `<b style="color:var(--accent);font-size:15px;">${r.wallet_balance} BDT</b>` : '<span style="color:var(--muted);">No wallet</span>'}</td>
           <td><span class="pill ${r.prices_configured > 0 ? 'pill-blue' : 'pill-amber'}">${r.prices_configured} pkgs</span></td>
           <td><b>${r.completed_orders}</b> done / ${r.pending_orders} pend</td>
           <td>${r.telegram_connected ? '<span class="pill pill-green">Connected</span>' : '<span class="pill pill-amber">None</span>'}</td>
@@ -504,18 +520,18 @@
       const allBody = document.getElementById('allOrdersBody');
       allBody.innerHTML = d.all_orders.length ? d.all_orders.map((o) => `
         <tr>
-          <td><b>${o.shop_name || 'Reseller #' + o.reseller_id}</b></td>
-          <td class="mono">${o.reseller_order_id || o.uniqbd_order_utr}</td>
-          <td class="mono">${o.player_uid}</td>
-          <td>${o.package_name} ×${o.quantity}</td>
-          <td><b>${o.order_price_bdt} BDT</b></td>
+          <td><b>${esc(o.shop_name || 'Reseller #' + o.reseller_id)}</b></td>
+          <td class="mono">${esc(o.reseller_order_id || o.uniqbd_order_utr)}</td>
+          <td class="mono">${esc(o.player_uid)}</td>
+          <td>${esc(o.package_name)} <span class="pill pill-blue">BD</span> ×${esc(o.quantity)}</td>
+          <td><b>${esc(o.order_price_bdt)} BDT</b></td>
           <td>${statusPill(o.status)}</td>
-          <td style="font-size:11px;color:var(--muted);max-width:220px;">${o.status_reason || '-'}</td>
+          <td style="font-size:11px;color:var(--muted);max-width:220px;">${esc(o.status_reason || '-')}</td>
           <td style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${o.status !== 'COMPLETED' && o.status !== 'CANCELLED' ? `
+            ${o.status !== 'COMPLETED' && o.status !== 'CANCELLED' && o.status !== 'LOGIN_FAILED' ? `
               <button class="btn btn-sm" style="border-color:rgba(56,189,248,.45);color:#38bdf8;" onclick="retryOrder(${o.id})">↻ Retry</button>
-              <button class="btn btn-primary btn-sm" onclick="manualComplete(${o.id})">Complete &amp; Deduct</button>
-              <button class="btn btn-danger btn-sm" onclick="cancelOrder(${o.id})">Cancel</button>
+              <button class="btn btn-primary btn-sm" onclick="manualComplete(${o.id})">Complete</button>
+              <button class="btn btn-danger btn-sm" onclick="cancelOrder(${o.id})">Cancel &amp; Refund</button>
             ` : '<span style="color:var(--muted);font-size:12px;">Done</span>'}
           </td>
         </tr>
@@ -558,7 +574,10 @@
       const r = d.reseller;
       document.getElementById('managePanel').classList.remove('hidden');
       document.getElementById('mgTitle').textContent = `${r.shop_name} (@${r.username})`;
-      document.getElementById('mgSub').textContent = `Wallet: ${r.wallet_balance} BDT (Reserved: ${r.reserved_bdt} BDT | Available: ${r.available_bdt} BDT)`;
+      document.getElementById('mgSub').textContent = r.pay_from_wallet
+        ? `Wallet: ${r.wallet_balance} BDT · Free Fire BD region only`
+        : 'No wallet: orders are not charged · Free Fire BD region only';
+      document.getElementById('edWallet').value = r.pay_from_wallet ? '1' : '0';
       document.getElementById('mgWalletVal').textContent = `${r.wallet_balance} BDT`;
 
       document.getElementById('mgApiKey').value = r.api_key;
@@ -575,7 +594,7 @@
           return `
           <tr style="${isResActive && isGlobalActive ? '' : 'opacity:0.65;'}">
             <td>
-              <b>${p.name}</b>
+              <b>${esc(p.name)}</b> <span class="pill pill-blue" style="font-size:10px;padding:1px 6px;">${esc(p.region || 'BD')}</span>
               ${!isGlobalActive ? ' <span class="pill pill-red" style="font-size:10px;padding:1px 6px;">Admin Off</span>' : ''}
             </td>
             <td class="mono">${p.package_code}</td>
@@ -595,34 +614,34 @@
       }
 
       document.getElementById('testPkg').innerHTML = d.prices.map((p) =>
-        `<option value="${p.package_code}">${p.name} (${p.price_bdt} BDT)</option>`
+        `<option value="${esc(p.package_code)}">${esc(p.name)} BD (${esc(p.price_bdt)} BDT)</option>`
       ).join('');
 
       document.getElementById('mgLedgerBody').innerHTML = d.ledger.length ? d.ledger.map((l) => `
         <tr>
-          <td><span class="pill ${l.amount_bdt >= 0 ? 'pill-green' : 'pill-red'}">${l.type}</span></td>
-          <td style="font-weight:700;color:${l.amount_bdt >= 0 ? '#34d399' : '#f87171'};">${l.amount_bdt >= 0 ? '+' : ''}${l.amount_bdt} BDT</td>
-          <td><b>${l.balance_after} BDT</b></td>
-          <td class="mono">${l.reference || '-'}</td>
-          <td style="font-size:12px;color:var(--muted);">${l.note || '-'}</td>
-          <td style="font-size:11px;color:var(--muted);">${l.created_at}</td>
+          <td><span class="pill ${l.amount_bdt >= 0 ? 'pill-green' : 'pill-red'}">${esc(l.type)}</span></td>
+          <td style="font-weight:700;color:${l.amount_bdt >= 0 ? '#34d399' : '#f87171'};">${l.amount_bdt >= 0 ? '+' : ''}${esc(l.amount_bdt)} BDT</td>
+          <td><b>${esc(l.balance_after)} BDT</b></td>
+          <td class="mono">${esc(l.reference || '-')}</td>
+          <td style="font-size:12px;color:var(--muted);">${esc(l.note || '-')}</td>
+          <td style="font-size:11px;color:var(--muted);">${esc(l.created_at)}</td>
         </tr>
       `).join('') : '<tr><td colspan="6" style="color:var(--muted);">No wallet transactions yet.</td></tr>';
 
       document.getElementById('mgOrdersBody').innerHTML = d.orders.length ? d.orders.map((o) => `
         <tr>
-          <td class="mono">${o.reseller_order_id || o.uniqbd_order_utr}</td>
-          <td class="mono">${o.player_uid}</td>
-          <td>${o.package_name} ×${o.quantity}</td>
-          <td><b>${o.order_price_bdt} BDT</b></td>
-          <td>${o.balance_after !== null && o.balance_after !== undefined ? `${o.balance_after} BDT` : '-'}</td>
+          <td class="mono">${esc(o.reseller_order_id || o.uniqbd_order_utr)}</td>
+          <td class="mono">${esc(o.player_uid)}</td>
+          <td>${esc(o.package_name)} ×${esc(o.quantity)}</td>
+          <td><b>${esc(o.order_price_bdt)} BDT</b></td>
+          <td>${o.balance_after !== null && o.balance_after !== undefined ? `${esc(o.balance_after)} BDT` : '-'}</td>
           <td>${statusPill(o.status)}</td>
-          <td class="mono">${o.webhook_status || '-'}</td>
+          <td class="mono">${esc(o.webhook_status || '-')}</td>
           <td style="display:flex;gap:6px;flex-wrap:wrap;">
-            ${o.status !== 'COMPLETED' && o.status !== 'CANCELLED' ? `
+            ${o.status !== 'COMPLETED' && o.status !== 'CANCELLED' && o.status !== 'LOGIN_FAILED' ? `
               <button class="btn btn-sm" style="border-color:rgba(56,189,248,.45);color:#38bdf8;" onclick="retryOrder(${o.id})">↻ Retry</button>
-              <button class="btn btn-primary btn-sm" onclick="manualComplete(${o.id})">Complete &amp; Deduct</button>
-              <button class="btn btn-danger btn-sm" onclick="cancelOrder(${o.id})">Cancel</button>
+              <button class="btn btn-primary btn-sm" onclick="manualComplete(${o.id})">Complete</button>
+              <button class="btn btn-danger btn-sm" onclick="cancelOrder(${o.id})">Cancel &amp; Refund</button>
             ` : '<span style="color:var(--muted);font-size:12px;">-</span>'}
           </td>
         </tr>
@@ -698,13 +717,13 @@
     }
 
     async function manualComplete(orderId) {
-      if (!confirm('Mark this order COMPLETED and deduct the order price from the reseller wallet?')) return;
+      if (!confirm('Mark this order COMPLETED? (The shop already paid when it placed the order.)')) return;
       const r = await api(`/super-api/orders/${orderId}/complete`, {
         method: 'POST',
         body: JSON.stringify({ receipt_note: 'Manually delivered by Super Admin' }),
       });
       if (r.ok) {
-        toast(`Order completed! Deducted ${r.price_deducted_bdt} BDT (Wallet left: ${r.balance_after} BDT)`);
+        toast('Order completed.');
         loadOverview();
       } else {
         toast(r.error || 'Failed', true);
@@ -712,9 +731,9 @@
     }
 
     async function cancelOrder(orderId) {
-      if (!confirm('Cancel this order without deducting from reseller wallet?')) return;
+      if (!confirm('Cancel this order and give the money back to the shop wallet?')) return;
       const r = await api(`/super-api/orders/${orderId}/cancel`, { method: 'POST' });
-      if (r.ok) { toast('Order cancelled (wallet untouched).'); loadOverview(); }
+      if (r.ok) { toast('Order cancelled. Money returned to the wallet.'); loadOverview(); }
       else toast(r.error || 'Failed', true);
     }
 
@@ -727,6 +746,7 @@
           webhook_url: document.getElementById('edWebhook').value.trim(),
           new_password: document.getElementById('edPass').value.trim(),
           is_active: document.getElementById('edActive').value === '1',
+          pay_from_wallet: document.getElementById('edWallet').value === '1',
         }),
       });
       if (r.ok) { toast('Profile updated!'); document.getElementById('edPass').value = ''; loadOverview(); }
@@ -737,15 +757,18 @@
       if (!confirm('Regenerate API Key & Secret? Old keys will stop working immediately.')) return;
       const r = await api(`/super-api/resellers/${currentResellerId}/regenerate-keys`, { method: 'POST' });
       if (r.ok) { toast('New API Keys generated!'); openManage(currentResellerId, true); }
+      else toast(r.error || 'Failed', true);
     }
 
     async function deleteReseller() {
-      if (!confirm('Delete this reseller account permanently?')) return;
+      if (!confirm('Delete this reseller account permanently? This cannot be undone.')) return;
       const r = await api(`/super-api/resellers/${currentResellerId}`, { method: 'DELETE' });
       if (r.ok) { toast('Reseller deleted.'); closeManage(); loadOverview(); }
+      else toast(r.error || 'Failed', true);
     }
 
     async function sendTestOrder() {
+      if (!confirm('This sends a REAL order: diamonds go to this UID and the price is taken from the wallet. Continue?')) return;
       const r = await api(`/super-api/resellers/${currentResellerId}/test-order`, {
         method: 'POST',
         body: JSON.stringify({
@@ -754,7 +777,7 @@
           quantity: 1,
         }),
       });
-      if (r.ok) { toast(`Test order queued: ${r.order_id} (${r.order_price_bdt} BDT, ${r.status})`); loadOverview(); }
+      if (r.ok) { toast(`Test order queued: ${r.order_id} (${r.order_price_bdt} BDT, ${r.status})`); loadOverview(); openManage(currentResellerId, true); }
       else toast(r.error || 'Failed', true);
     }
 

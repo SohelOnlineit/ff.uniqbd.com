@@ -24,6 +24,10 @@ const psqlBin = process.env.PSQL_BIN || 'psql';
 
 function publicFile(pathname) {
   if (pathname === '/' || pathname === '/index.html') return 'index.html';
+  if (pathname === '/admin') return 'admin.html';
+  if (pathname === '/docs') return 'docs.html';
+  if (pathname === '/user' || pathname === '/user/login' || pathname === '/user/dashboard') return 'user.html';
+  if (pathname === '/logo.png') return 'logo.png';
   if (pathname === '/favicon.webp') return 'favicon.webp';
   if (pathname === '/logo.webp') return 'logo.webp';
   if (pathname === '/uniqbd-ff-extension.zip') return 'uniqbd-ff-extension.zip';
@@ -722,6 +726,13 @@ function notifyTelegram(text) {
 
 function notifyOrderStatus(order, status, note) {
   if (!order || !TELEGRAM_STATUSES.includes(status)) return;
+  try {
+    supplier.notifyShop(order, status, ['FF.UniQbd · ' + TELEGRAM_STATUS_LABEL[status], order.shop_order_number || order.uniqbd_order_utr || '',
+      order.package_name || '', order.player_uid ? 'UID ' + order.player_uid : '', status === 'CANCELLED' ? String(note || '').slice(0, 180) : '']
+      .filter(Boolean).join('\n'));
+  } catch (err) {
+    console.error('shop telegram:', dbError(err));
+  }
   let raw = '';
   try {
     const row = pgOne('SELECT telegram_alerts FROM resellers ORDER BY id LIMIT 1');
@@ -789,16 +800,12 @@ async function testTelegram() {
 }
 
 function resellerAuth(req) {
-  const row = resellerRow();
-  if (!row || !Number(row.is_active)) return null;
-  if (!safeEqual(req.headers['x-api-key'], row.api_key) || !safeEqual(req.headers['x-api-secret'], row.api_secret)) {
-    return null;
-  }
-  return row;
+  return supplier.shopForApi(req);
 }
 
 function matchPackage(input) {
-  const packages = pgJson('SELECT package_code, name, diamonds, is_active, unipin_uc_cost FROM ff_packages ORDER BY id');
+  const packages = pgJson(`SELECT package_code, name, diamonds, is_active, unipin_uc_cost FROM ff_packages
+    WHERE COALESCE(region, 'BD') = 'BD' ORDER BY id`);
   const code = String(input.package_code || '').trim().toUpperCase();
   const label = String(input.package_name || input.name || '').trim().toLowerCase();
   let found = code ? packages.find((row) => String(row.package_code).toUpperCase() === code) : null;
@@ -931,7 +938,8 @@ function stopResellerOrder(reseller, body) {
   try {
     rows = pgJson(`SELECT id, uniqbd_order_utr, shop_order_number, player_uid, package_name, status
       FROM fulfillment_orders
-      WHERE reseller_id = ${Number(reseller.id)} AND reseller_order_id = ${sqlString(orderId)}`);
+      WHERE reseller_id = ${Number(reseller.id)}
+        AND (reseller_order_id = ${sqlString(orderId)} OR reseller_order_id LIKE ${sqlString(orderId.replace(/[%_\\]/g, '\\$&') + '#%')})`);
   } catch (err) {
     console.error('stop order:', dbError(err));
     return { status: 500, body: { ok: false } };
@@ -950,6 +958,7 @@ function stopResellerOrder(reseller, body) {
       WHERE id = ${Number(row.id)} AND status <> 'COMPLETED' AND status <> 'CANCELLED'`);
     notifyOrderStatus(row, 'CANCELLED', SHOP_STOP_REASON);
   });
+  supplier.refundClosedOrders();
   return { status: 200, body: { ok: true } };
 }
 
@@ -961,14 +970,40 @@ function placeResellerOrder(reseller, body, ip) {
   if (!orderId || !/^\d{5,20}$/.test(playerUid)) {
     return { status: 400, body: { ok: false, error: 'order_id and a numeric player UID are required' } };
   }
+  const regionProblem = supplier.regionError(body);
+  if (regionProblem) return regionProblem;
   const pack = matchPackage(body);
-  if (!pack) return { status: 400, body: { ok: false, error: 'Unknown Free Fire package' } };
-  const priceRow = pgOne(`SELECT price_bdt FROM reseller_prices
-    WHERE reseller_id = ${Number(reseller.id)} AND package_code = ${sqlString(pack.package_code)} LIMIT 1`);
-  const unitPrice = num(priceRow && priceRow.price_bdt);
+  if (!pack) return { status: 400, body: { ok: false, code: 'PACKAGE_NOT_FOUND', error: 'Unknown Free Fire package' } };
+  const price = supplier.quote(reseller, pack);
+  if (!price.ok) return { status: price.status, body: price.body };
+  const unitPrice = price.unitPrice;
+  const lineId = (index) => (quantity === 1 ? orderId : orderId + '#' + index);
+  // A shop that pays from its wallet pays for every new (or re-opened) line up front.
+  let unpaid = 0;
+  if (price.wallet) {
+    for (let index = 1; index <= quantity; index += 1) {
+      const row = pgOne(`SELECT status, status_reason FROM fulfillment_orders
+        WHERE reseller_id = ${Number(reseller.id)} AND reseller_order_id = ${sqlString(lineId(index))} LIMIT 1`);
+      if (row ? (row.status === 'CANCELLED' && row.status_reason === SHOP_STOP_REASON) : !orderWasDismissed(reseller.id, lineId(index))) unpaid += 1;
+    }
+  }
+  let balanceAfter = null;
+  if (unpaid) {
+    balanceAfter = supplier.takePayment(reseller, unitPrice * unpaid, orderId, `${pack.name} (${supplier.REGION}) x${unpaid}`);
+    if (balanceAfter === null) {
+      return { status: 402, body: { ok: false, code: 'INSUFFICIENT_BALANCE', error: `Not enough wallet balance. This order needs ${Math.round(unitPrice * unpaid * 100) / 100} BDT.` } };
+    }
+  }
+  let paidLines = 0;
+  const payLine = (utr) => {
+    if (paidLines >= unpaid) return;
+    supplier.markCharged(utr, unitPrice, balanceAfter);
+    paidLines += 1;
+  };
   const created = [];
+  try {
   for (let index = 1; index <= quantity; index += 1) {
-    const resellerOrderId = quantity === 1 ? orderId : orderId + '#' + index;
+    const resellerOrderId = lineId(index);
     let existing = null;
     try {
       existing = pgOne(`SELECT id, uniqbd_order_utr, shop_order_number, reseller_order_id, status, status_reason, package_code, package_name
@@ -989,6 +1024,7 @@ function placeResellerOrder(reseller, body, ip) {
               status_reason = '', receipt_note = '', delivery_attempts = 0
           WHERE id = ${Number(existing.id)} AND status = 'CANCELLED'`);
         existing.status = 'QUEUED_EXT';
+        if (price.wallet) payLine(existing.uniqbd_order_utr);
         notifyOrderStatus(existing, 'QUEUED_EXT', '');
       }
       if (shopOrderNumber && !String(existing.shop_order_number || '').trim()) {
@@ -1031,8 +1067,15 @@ function placeResellerOrder(reseller, body, ip) {
         (uniqbd_order_utr, player_uid, package_code, package_name, quantity, method_used, status, reseller_id, reseller_order_id, order_price_bdt, ip_address)
         VALUES (${sqlString(utr)}, ${tail})`);
     }
+    if (price.wallet) payLine(utr);
     created.push({ uniqbd_order_utr: utr, shop_order_number: shopOrderNumber, status: 'QUEUED_EXT', package_code: pack.package_code, package_name: pack.name });
     notifyOrderStatus({ uniqbd_order_utr: utr, shop_order_number: shopOrderNumber, package_name: pack.name, player_uid: playerUid }, 'QUEUED_EXT', '');
+  }
+  } finally {
+    // Lines that were paid for but not made (an error, or a line that changed meanwhile) are paid back.
+    if (paidLines < unpaid) {
+      supplier.moveWallet(reseller.id, unitPrice * (unpaid - paidLines), 'REFUND', orderId, 'Order lines not created', false);
+    }
   }
   const first = created[0];
   return {
@@ -1041,12 +1084,15 @@ function placeResellerOrder(reseller, body, ip) {
       ok: true,
       order_id: orderId,
       order_utr: first.uniqbd_order_utr,
+      game: 'Free Fire',
+      region: supplier.REGION,
       player_uid: playerUid,
       package_code: pack.package_code,
       package_name: pack.name,
       diamonds: Number(pack.diamonds),
       quantity,
       order_price_bdt: Math.round(unitPrice * quantity * 100) / 100,
+      wallet_balance_bdt: balanceAfter,
       status: first.status,
       message: created.every((row) => row.dismissed)
         ? 'This order was cleared and will not be queued again.'
@@ -1107,6 +1153,7 @@ function stopOverTriedOrders() {
       WHERE id = ${Number(row.id)} AND status = 'QUEUED_EXT'`);
     notifyOrderStatus(row, 'CANCELLED', DELIVERY_STOP_REASON);
   });
+  if (rows.length) supplier.refundClosedOrders();
 }
 
 function claimNextTask() {
@@ -1235,6 +1282,8 @@ function requeueOrder(id) {
   }
   if (!row) return { status: 404, body: { ok: false, error: 'Order not found' } };
   if (row.status === 'COMPLETED') return { status: 400, body: { ok: false, error: 'Completed orders stay completed' } };
+  const pay = supplier.chargeAgain(row.id);
+  if (!pay.ok) return { status: 400, body: { ok: false, error: pay.error } };
   try {
     pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
       WHERE used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
@@ -1272,26 +1321,54 @@ function orderActionResult(id, action, body) {
     const row = pgOne(`SELECT id, uniqbd_order_utr, shop_order_number, player_uid, package_name, status FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
     if (!row) return { status: 404, body: { ok: false, error: 'Order not found' } };
     const next = row.status === 'PAUSED' ? 'QUEUED_EXT' : 'PAUSED';
+    if (row.status === 'CANCELLED' || row.status === 'LOGIN_FAILED') {
+      const pay = supplier.chargeAgain(row.id);
+      if (!pay.ok) return { status: 400, body: { ok: false, error: pay.error } };
+    }
     pg(`UPDATE fulfillment_orders SET status = ${sqlString(next)} WHERE id = ${id}`);
     if (row.status !== next) notifyOrderStatus(row, next, '');
     return { status: 200, body: { ok: true, message: next === 'PAUSED' ? 'Order paused.' : 'Order queued for the extension.' } };
   }
   if (action === 'delete') {
-    const row = pgOne(`SELECT uniqbd_order_utr FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
+    const row = pgOne(`SELECT uniqbd_order_utr, status FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
     if (!row) return { status: 404, body: { ok: false, error: 'Order not found' } };
+    if (row.status !== 'COMPLETED') supplier.refundOrder(id, 'Order deleted');
     pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
       WHERE used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
     rememberDismissedOrders(`id = ${id}`);
     pg(`DELETE FROM fulfillment_orders WHERE id = ${id}`);
     return { status: 200, body: { ok: true } };
   }
-  const row = pgOne(`SELECT uniqbd_order_utr FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
-  if (!row) return { status: 404, body: { ok: false, error: 'Order not found' } };
-  finishExtensionOrder({
-    order_utr: row.uniqbd_order_utr,
-    status: 'COMPLETED',
-    receipt_note: String(body.receipt_note || 'Delivered manually').slice(0, 500),
-  });
+  return completeOrderById(id, String(body.receipt_note || 'Delivered manually'));
+}
+
+function orderForAdmin(id) {
+  return pgOne(`SELECT id, status, uniqbd_order_utr, shop_order_number, player_uid, package_code, package_name, quantity,
+      reseller_id, reseller_order_id, account_id, voucher_ids, COALESCE(order_price_bdt, 0) AS order_price_bdt, balance_after
+    FROM fulfillment_orders WHERE id = ${Number(id)} LIMIT 1`);
+}
+
+function completeOrderById(id, receipt) {
+  const order = orderForAdmin(id);
+  if (!order) return { status: 404, body: { ok: false, error: 'Order not found' } };
+  if (order.status === 'COMPLETED') return { status: 400, body: { ok: false, error: 'This order is already completed.' } };
+  if (order.status === 'CANCELLED' || order.status === 'LOGIN_FAILED') {
+    const pay = supplier.chargeAgain(order.id);
+    if (!pay.ok) return { status: 400, body: { ok: false, error: pay.error } };
+  }
+  completeOrder(order, '', String(receipt || 'Delivered manually').slice(0, 500));
+  const after = orderForAdmin(id) || {};
+  return {
+    status: 200,
+    body: { ok: true, price_deducted_bdt: num(after.order_price_bdt), balance_after: after.balance_after === null ? null : num(after.balance_after) },
+  };
+}
+
+function cancelOrderById(id, reason) {
+  const order = orderForAdmin(id);
+  if (!order) return { status: 404, body: { ok: false, error: 'Order not found' } };
+  if (order.status === 'COMPLETED') return { status: 400, body: { ok: false, error: 'Completed orders stay completed' } };
+  cancelUndeliveredOrder(order, reason, '', 'CANCELLED');
   return { status: 200, body: { ok: true } };
 }
 
@@ -1325,6 +1402,7 @@ function cancelUndeliveredOrder(order, reason, receipt, nextStatus) {
     console.error('return token:', dbError(err));
   }
   if (order.status !== next) notifyOrderStatus(order, 'CANCELLED', why);
+  supplier.refundClosedOrders();
 }
 
 function cancelStuckProcessingOrders() {
@@ -1412,7 +1490,7 @@ function finishExtensionOrder(body) {
   if (!utr) return;
   let order = null;
   try {
-    order = pgOne(`SELECT status, uniqbd_order_utr, shop_order_number, player_uid, package_code, package_name, quantity, reseller_order_id, account_id, order_price_bdt, voucher_ids
+    order = pgOne(`SELECT status, uniqbd_order_utr, shop_order_number, player_uid, package_code, package_name, quantity, reseller_id, reseller_order_id, account_id, order_price_bdt, balance_after, voucher_ids, method_used
       FROM fulfillment_orders WHERE uniqbd_order_utr = ${sqlString(utr)} LIMIT 1`);
   } catch (err) {
     console.error('order result lookup:', dbError(err));
@@ -1426,6 +1504,11 @@ function finishExtensionOrder(body) {
     cancelUndeliveredOrder(order, reason, receipt, loginFailed ? 'LOGIN_FAILED' : 'CANCELLED');
     return;
   }
+  completeOrder(order, reason, receipt);
+}
+
+function completeOrder(order, reason, receipt) {
+  const utr = order.uniqbd_order_utr;
   pg(`UPDATE fulfillment_orders
     SET status = 'COMPLETED', status_reason = ${sqlString(reason)}, receipt_note = ${sqlString(receipt)}, completed_at = CURRENT_TIMESTAMP
     WHERE uniqbd_order_utr = ${sqlString(utr)}`);
@@ -1435,34 +1518,15 @@ function finishExtensionOrder(body) {
     const pack = pgOne(`SELECT unipin_uc_cost FROM ff_packages WHERE package_code = ${sqlString(order.package_code)} LIMIT 1`) || {};
     pg(`UPDATE unipin_loaded_accounts SET balance = balance - ${num(pack.unipin_uc_cost)} WHERE id = ${Number(order.account_id)}`);
   }
-  const reseller = resellerRow();
-  if (!reseller || !reseller.webhook_url) return;
-  const uniqbdOrderId = String(order.reseller_order_id || '').split('#')[0].split(':')[0];
-  const payload = JSON.stringify({
-    event: 'order.completed',
-    order_id: order.reseller_order_id,
-    uniqbd_order_id: uniqbdOrderId,
+  const shopId = order.reseller_id || (resellerRow() || {}).id;
+  if (!shopId) return;
+  supplier.sendWebhook(shopId, 'order.completed', order, {
     status: 'COMPLETED',
-    player_uid: order.player_uid,
-    package_code: order.package_code,
-    package_name: order.package_name,
-    quantity: Number(order.quantity) || 1,
-  });
-  const timestamp = String(Math.floor(Date.now() / 1000));
-  const signature = crypto.createHmac('sha256', reseller.api_secret).update(timestamp + '.' + payload).digest('hex');
-  fetch(reseller.webhook_url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-UniQbd-Event': 'order.completed',
-      'X-UniQbd-Timestamp': timestamp,
-      'X-UniQbd-Signature': signature,
-    },
-    body: payload,
-  }).then((response) => {
-    pg(`UPDATE fulfillment_orders SET webhook_status = ${sqlString(String(response.status))} WHERE uniqbd_order_utr = ${sqlString(utr)}`);
-  }).catch(() => {
-    pg(`UPDATE fulfillment_orders SET webhook_status = 'failed' WHERE uniqbd_order_utr = ${sqlString(utr)}`);
+    method_used: order.method_used || undefined,
+    price_deducted_bdt: num(order.order_price_bdt),
+    remaining_wallet_bdt: order.balance_after === null || order.balance_after === undefined ? null : num(order.balance_after),
+    receipt_note: receipt,
+    completed_at: new Date().toISOString(),
   });
 }
 
@@ -1984,6 +2048,22 @@ try {
   console.error('admin password reset failed:', dbError(err));
 }
 
+// The shop websites call the order API from their own servers, and partners open their
+// panel from anywhere; those parts are guarded by API keys or the partner login instead.
+function openToEveryone(pathname) {
+  return pathname.startsWith('/api/reseller/v1/')
+    || pathname === '/user' || pathname.startsWith('/user/') || pathname.startsWith('/user-api/')
+    || pathname === '/docs' || pathname === '/logo.webp' || pathname === '/logo.png' || pathname === '/favicon.webp';
+}
+
+const makeSupplier = require('./supplier');
+const supplier = makeSupplier({
+  pg, pgJson, pgOne, sqlString, num, dbError,
+  hashPassword, verifyPassword, safeEqual, newDeskKey,
+  encryptSecret, decryptSecret, validChatId, validBotToken, sendTelegramMessage,
+  seenOnline, readBody, sendJson, loginBlocked, noteLoginFail, authSecret,
+});
+
 const server = http.createServer(async (req, res) => {
   let pathname = '/';
   let requestUrl = null;
@@ -1995,7 +2075,9 @@ const server = http.createServer(async (req, res) => {
   }
   if (pathname.length > 1 && pathname.endsWith('/')) pathname = pathname.slice(0, -1);
 
-  if (!ipAllowed(req)) {
+  // The shop websites call the order API from their own servers, outside the
+  // office network; that API is guarded by its own API key and secret instead.
+  if (!openToEveryone(pathname) && !ipAllowed(req)) {
     return send(res, 403, 'This IP is not allowed.', 'text/plain; charset=utf-8');
   }
 
@@ -2385,6 +2467,18 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (pathname.startsWith('/user-api/') || pathname.startsWith('/super-api/') || pathname.startsWith('/api/reseller/v1/')) {
+    try {
+      const done = await supplier.route(req, res, pathname, {
+        readToken, clientIp, placeOrder: placeResellerOrder, retryOrder: requeueOrder, completeOrderById, cancelOrderById,
+      });
+      if (done) return;
+    } catch (err) {
+      console.error('supplier route failed:', dbError(err));
+      return sendJson(res, 500, { ok: false, error: 'Request failed' });
+    }
+  }
+
   if (
     pathname.startsWith('/admin-api') ||
     pathname.startsWith('/user-api') ||
@@ -2452,6 +2546,20 @@ try {
 } catch (err) {
   console.error('telegram alerts column:', dbError(err));
 }
+
+try {
+  supplier.ensureSchema();
+} catch (err) {
+  console.error('supplier schema:', dbError(err));
+}
+
+setInterval(() => {
+  try {
+    supplier.refundClosedOrders();
+  } catch (err) {
+    console.error('refund sweep:', dbError(err));
+  }
+}, 30000).unref();
 
 server.listen(port, host, () => {
   try {

@@ -183,7 +183,7 @@
         <p>Connect your top-up website to <b>FF.UniQbd Auto-Delivery API</b> in 3 simple steps:</p>
         <ol>
           <li><b>Get Credentials:</b> Log in to your Partner Dashboard at <a href="/user/login">https://manage.uniqbd.com/user/login</a> → open <b>API Keys, Webhook &amp; Telegram</b> to copy your <code>X-API-Key</code> and <code>X-API-Secret</code>.</li>
-          <li><b>Top-Up Wallet (BDT):</b> Top up your BDT wallet instantly from your dashboard via <b>bKash / Nagad / Rocket / Upay</b> (<code>pay.uniqbd.com</code>) and check your custom BDT diamond price list.</li>
+          <li><b>Top-Up Wallet (BDT):</b> Send money to UniQbd and the admin adds it to your BDT wallet. Each order takes its price from the wallet when it is placed; a cancelled order gives the money back.</li>
           <li><b>Send Order + Receive Webhook:</b> When a customer pays on your website, call <code>POST /api/reseller/v1/order</code>. Our engine delivers the diamonds automatically and sends a signed <code>POST</code> callback to your <b>Webhook URL</b> so your website marks the order <b>COMPLETED</b> automatically!</li>
         </ol>
         <div class="note-box">
@@ -207,10 +207,10 @@ X-API-Secret: uniqbd_sec_your_api_secret_here</code></pre>
       <!-- 3. PACKAGE CODES -->
       <section class="card" id="packages">
         <h2>3. Free Fire Package Codes</h2>
-        <p>Use these exact <code>package_code</code> values when placing an order. You can also fetch your live custom BDT prices dynamically via <code>GET /api/reseller/v1/packages</code>.</p>
+        <p>Only the <b>BD (Bangladesh) region</b> of Free Fire is available. Use these exact <code>package_code</code> values when placing an order. You may send <code>"region": "BD"</code>; any other region is refused with <code>REGION_NOT_SUPPORTED</code>. You can also fetch your live BDT prices via <code>GET /api/reseller/v1/packages</code>.</p>
         <table>
           <thead>
-            <tr><th>Package Name</th><th><code>package_code</code></th><th>Diamonds</th></tr>
+            <tr><th>Package Name (BD region)</th><th><code>package_code</code></th><th>Diamonds</th></tr>
           </thead>
           <tbody>
             <tr><td>25 Diamond</td><td><code>FF_25D</code></td><td>25 💎</td></tr>
@@ -592,6 +592,8 @@ def uniqbd_webhook():
             <tr><td><code>402</code></td><td><code>INSUFFICIENT_BALANCE</code></td><td>Not enough available BDT in your wallet — top up at <code>/user/dashboard</code>.</td></tr>
             <tr><td><code>400</code></td><td><code>PRICE_NOT_CONFIGURED</code></td><td>Admin has not set a BDT price for this package yet.</td></tr>
             <tr><td><code>400</code></td><td><code>PACKAGE_NOT_FOUND</code></td><td>Invalid <code>package_code</code>.</td></tr>
+            <tr><td><code>400</code></td><td><code>REGION_NOT_SUPPORTED</code></td><td>Only the BD (Bangladesh) region of Free Fire is sold.</td></tr>
+            <tr><td><code>400</code></td><td><code>PACKAGE_DISABLED</code></td><td>This package is turned off for your shop.</td></tr>
             <tr><td><code>422</code></td><td><code>VALIDATION_ERROR</code></td><td>Missing <code>order_id</code>, <code>player_uid</code>, or <code>package_code</code>.</td></tr>
             <tr><td><code>429</code></td><td><code>RATE_LIMITED</code></td><td>Too many requests (limit: 120 req/min).</td></tr>
           </tbody>
