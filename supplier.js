@@ -93,6 +93,32 @@ module.exports = function makeSupplier(h) {
     } catch (err) {
       console.error('supplier seed:', dbError(err));
     }
+    try {
+      seedAppStoreUs();
+    } catch (err) {
+      console.error('supplier seed:', dbError(err));
+    }
+  }
+
+  // App Store & iTunes gift cards for US Apple accounts, delivered by hand: staff take the package's token
+  // (the gift card code) for the order. Added once, with the US packages amarpin.com sells (Dec 2026) and
+  // the smaller cards the owner asked for; costs and shop prices are set by staff.
+  function seedAppStoreUs() {
+    if (pgOne("SELECT name FROM desk_seeds WHERE name = 'app_store_us_v1'")) return;
+    const code = 'APP_STORE_ITUNES_US';
+    if (!pgOne(`SELECT code FROM desk_products WHERE code = '${code}'`)) {
+      pg(`INSERT INTO desk_products (code, name, game, region, description, player_field, product_type, sort_order, is_active, image_url)
+        VALUES ('${code}', 'App Store & iTunes', 'App Store & iTunes', 'US',
+          'App Store & iTunes gift card codes for US Apple accounts. The code is sent to the customer by our team.',
+          'Email or phone', 'Gift card', (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM desk_products), 1,
+          '/product-images/app-store-itunes-us.svg')`);
+    }
+    for (const usd of [2, 3, 5, 6, 8, 9, 10, 15, 20, 25, 50, 60, 70, 80, 90]) {
+      pg(`INSERT INTO ff_packages (package_code, name, diamonds, unipin_uc_cost, is_active, region, product_code)
+        SELECT 'APPLE_US_${usd}USD', '${usd} USD', ${usd}, 0, 1, 'US', '${code}'
+        WHERE NOT EXISTS (SELECT 1 FROM ff_packages WHERE package_code = 'APPLE_US_${usd}USD')`);
+    }
+    pg("INSERT INTO desk_seeds (name) VALUES ('app_store_us_v1') ON CONFLICT (name) DO NOTHING");
   }
 
   // PUBG Mobile UC for global accounts, delivered by hand. Added once; costs and shop prices are set by staff.
