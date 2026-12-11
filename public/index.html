@@ -404,6 +404,37 @@
     .prod-chip.on { color: #34d399; border-color: rgba(16,185,129,.45); background: rgba(16,185,129,.1); }
     .prod-chip.off { color: #f87171; border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.1); }
     .prod-desc { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+    .prod-list { display: grid; gap: 12px; }
+    .prod-item { background: var(--card, #121a2b); border: 1px solid rgba(148,163,184,.14); border-left: 3px solid #f5b737; border-radius: 14px; }
+    .prod-item.is-hidden { border-left-color: #64748b; opacity: .82; }
+    .prod-row { display: flex; align-items: center; gap: 14px; padding: 14px 16px; flex-wrap: wrap; }
+    .prod-move { display: grid; gap: 4px; }
+    .prod-move button { width: 30px; height: 22px; border-radius: 6px; border: 1px solid rgba(99,132,255,.5); background: rgba(99,132,255,.12); color: #93a8ff; cursor: pointer; font-size: 12px; line-height: 1; }
+    .prod-move button:disabled { opacity: .3; cursor: default; }
+    .prod-thumb { width: 54px; height: 54px; flex: 0 0 54px; border-radius: 10px; overflow: hidden; border: 1px solid rgba(148,163,184,.25); background: #0b1220; display: grid; place-items: center; }
+    .prod-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .prod-thumb-empty { color: var(--muted); font-weight: 800; font-size: 18px; }
+    .prod-main { flex: 1 1 240px; min-width: 0; }
+    .prod-name { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .prod-name strong { font-size: 17px; }
+    .prod-source { font-size: 12px; font-weight: 800; }
+    .prod-state { font-size: 12px; padding: 1px 9px; border-radius: 999px; border: 1px solid rgba(16,185,129,.5); color: #34d399; background: rgba(16,185,129,.08); }
+    .prod-state.off { border-color: rgba(148,163,184,.4); color: var(--muted); background: transparent; }
+    .prod-sub { color: var(--muted); font-size: 13px; margin-top: 3px; }
+    .prod-sub b { color: #f5b737; }
+    .prod-code { color: var(--muted); font-size: 11px; letter-spacing: .04em; margin-top: 3px; }
+    .prod-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+    .prod-act { border: 0; background: rgba(148,163,184,.08); color: inherit; padding: 8px 14px; border-radius: 999px; cursor: pointer; font-size: 13px; font-weight: 600; }
+    .prod-act:hover { background: rgba(148,163,184,.16); }
+    .prod-act.is-star { color: #f5b737; }
+    .prod-act.is-danger { color: #f87171; }
+    .prod-panel { border-top: 1px solid rgba(148,163,184,.14); padding: 14px 16px; }
+    .prod-panel-title { font-weight: 800; margin-bottom: 10px; }
+    .prod-edit-grid { display: grid; grid-template-columns: 170px 1fr; gap: 18px; }
+    .prod-pic { display: grid; gap: 8px; align-content: start; justify-items: start; }
+    .prod-pic img, .prod-pic .prod-thumb-empty { width: 150px; height: 150px; border-radius: 14px; object-fit: cover; border: 1px solid rgba(148,163,184,.25); display: grid; place-items: center; font-size: 13px; }
+    .prod-pic small { color: var(--muted); font-size: 11px; }
+    @media (max-width: 720px) { .prod-edit-grid { grid-template-columns: 1fr; } .prod-actions { margin-left: 0; } }
     .pk-in { width: 100%; min-width: 90px; padding: 6px 8px; font-size: 13px; }
     .pk-num { max-width: 110px; }
     .prod-edit { border-top: 1px solid rgba(148,163,184,.15); margin-top: 14px; padding-top: 14px; }
@@ -1249,6 +1280,9 @@
               <div class="field"><label>Name *</label><input type="text" id="npName" maxlength="120" placeholder="e.g. PUBG Mobile UC (BD)" required /></div>
               <div class="field"><label>Game *</label><input type="text" id="npGame" maxlength="60" placeholder="e.g. PUBG Mobile" required /></div>
               <div class="field"><label>Customer field</label><input type="text" id="npField" maxlength="40" value="Player UID" /></div>
+              <div class="field"><label>Type</label><select id="npType"><option>Top-up</option><option>Gift card</option><option>Voucher</option><option>Subscription</option><option>Other</option></select></div>
+              <div class="field"><label>Region (e.g. BD, GLOBAL)</label><input type="text" id="npRegion" maxlength="20" value="BD" /></div>
+              <div class="field"><label>Picture (PNG, JPG or WebP, up to 2 MB)</label><input type="file" id="npImage" accept="image/png,image/jpeg,image/webp" /></div>
             </div>
             <div class="field"><label>Description</label><textarea id="npDesc" rows="2" maxlength="1000" style="width:100%;"></textarea></div>
             <button type="submit" class="btn btn-primary btn-sm">Add product</button>
@@ -1770,6 +1804,8 @@
 
     // ---------- Products ----------
     let deskProducts = [];
+    const openProduct = { view: '', edit: '' };
+    const PRODUCT_TYPES = ['Top-up', 'Gift card', 'Voucher', 'Subscription', 'Other'];
 
     async function loadProducts() {
       const r = await api('/super-api/products');
@@ -1779,11 +1815,50 @@
         return;
       }
       deskProducts = r.products || [];
-      box.innerHTML = deskProducts.length ? deskProducts.map(productCardHtml).join('') : '<div class="card" style="color:var(--muted);">No products yet.</div>';
+      box.innerHTML = deskProducts.length
+        ? '<div class="prod-list">' + deskProducts.map((p, i) => productRowHtml(p, i, deskProducts.length)).join('') + '</div>'
+        : '<div class="card" style="color:var(--muted);">No products yet.</div>';
     }
 
-    function productCardHtml(p) {
+    function typeOptions(current) {
+      return PRODUCT_TYPES.map((t) => '<option' + (t === current ? ' selected' : '') + '>' + esc(t) + '</option>').join('');
+    }
+
+    function productRowHtml(p, index, total) {
+      const id = esc(p.code);
       const live = p.packages.filter((row) => row.is_active).length;
+      const thumb = p.image_url
+        ? '<img src="' + esc(p.image_url) + '" alt="" loading="lazy" />'
+        : '<span class="prod-thumb-empty">' + esc((p.name || '?').slice(0, 1)) + '</span>';
+      const priceText = p.cost_from > 0 ? esc(p.cost_from) + '৳' : '—';
+      const head = '<div class="prod-row">'
+        + '<div class="prod-move">'
+        + '<button type="button" title="Move to top" onclick="moveProduct(\'' + id + '\', \'top\')"' + (index === 0 ? ' disabled' : '') + '>&#x2912;</button>'
+        + '<button type="button" title="Move up" onclick="moveProduct(\'' + id + '\', \'up\')"' + (index === 0 ? ' disabled' : '') + '>&#x2303;</button>'
+        + '<button type="button" title="Move down" onclick="moveProduct(\'' + id + '\', \'down\')"' + (index === total - 1 ? ' disabled' : '') + '>&#x2304;</button>'
+        + '</div>'
+        + '<div class="prod-thumb">' + thumb + '</div>'
+        + '<div class="prod-main">'
+        + '<div class="prod-name"><strong>' + esc(p.name) + '</strong>'
+        + '<span class="prod-source">' + (p.delivery === 'extension' ? 'Extension' : 'Manual') + '</span>'
+        + '<span class="prod-state ' + (p.is_active ? 'on' : 'off') + '">' + (p.is_active ? 'Active' : 'Hidden') + '</span></div>'
+        + '<div class="prod-sub">' + esc(p.product_type) + ' · <b>' + priceText + '</b> · ' + live + '/' + p.packages.length
+        + ' packages · Region <b>' + esc(p.region) + '</b></div>'
+        + '<div class="prod-code">/' + id + '</div>'
+        + '</div>'
+        + '<div class="prod-actions">'
+        + '<button type="button" class="prod-act' + (p.is_featured ? ' is-star' : '') + '" onclick="featureProduct(\'' + id + '\')">'
+        + (p.is_featured ? '&#9733;' : '&#9734;') + ' Featured</button>'
+        + '<button type="button" class="prod-act" onclick="toggleProductPanel(\'view\', \'' + id + '\')">&#128065; View</button>'
+        + '<button type="button" class="prod-act" onclick="toggleProductPanel(\'edit\', \'' + id + '\')">Edit</button>'
+        + '<button type="button" class="prod-act is-danger" onclick="deleteProduct(\'' + id + '\')">Delete</button>'
+        + '</div></div>';
+      const view = openProduct.view === p.code ? packagesPanelHtml(p) : '';
+      const edit = openProduct.edit === p.code ? editPanelHtml(p) : '';
+      return '<div class="prod-item' + (p.is_active ? '' : ' is-hidden') + '">' + head + view + edit + '</div>';
+    }
+
+    function packagesPanelHtml(p) {
       const id = esc(p.code);
       const amountLabel = p.delivery === 'extension' ? 'Diamonds' : 'Amount';
       const rows = p.packages.map((row) => {
@@ -1807,33 +1882,103 @@
         + '<td colspan="2"></td>'
         + '<td><button type="button" class="btn btn-primary btn-sm" onclick="addPackageRow(\'' + id + '\')">+ Add</button></td>'
         + '</tr>';
-      return '<div class="card prod-card">'
-        + '<div class="card-head"><div><div class="card-title">' + esc(p.name) + '</div></div>'
-        + '<button type="button" class="btn btn-secondary btn-sm" onclick="toggleProductEdit(\'' + id + '\')">Edit</button></div>'
-        + '<div class="prod-meta">'
-        + '<span class="prod-chip ' + (p.is_active ? 'on' : 'off') + '">' + (p.is_active ? 'Shops can import' : 'Hidden from shops') + '</span>'
-        + '<span class="prod-chip">' + esc(p.game) + '</span>'
-        + '<span class="prod-chip">Region ' + esc(p.region) + '</span>'
-        + '<span class="prod-chip">' + (p.delivery === 'extension' ? 'Delivered by extension' : 'Delivered by hand') + '</span>'
-        + '<span class="prod-chip">' + live + ' / ' + p.packages.length + ' packages on</span>'
-        + '<span class="prod-chip"><code>' + id + '</code></span>'
-        + '</div>'
-        + (p.description ? '<p class="prod-desc">' + esc(p.description) + '</p>' : '')
-        + '<div class="table-wrap"><table><thead><tr><th>Package</th><th>Code</th><th>' + amountLabel + '</th><th>Cost</th><th>Shops priced</th><th>Status</th><th></th></tr></thead><tbody>'
+      return '<div class="prod-panel">'
+        + '<div class="prod-panel-title">Packages</div>'
+        + '<div class="table-wrap"><table><thead><tr><th>Package</th><th>Code</th><th>' + amountLabel + '</th><th>Cost (৳)</th><th>Shops priced</th><th>Status</th><th></th></tr></thead><tbody>'
         + rows + addRow + '</tbody></table></div>'
-        + (p.delivery === 'manual' ? '<p class="prod-desc" style="margin-top:10px;">Orders for this product wait in Orders; deliver them and press Complete. Set each shop&#39;s price in <a href="/admin">Admin</a>.</p>' : '')
-        + '<form id="pe_' + id + '" class="prod-edit hidden" onsubmit="saveProductEdit(event, \'' + id + '\')">'
+        + '<p class="prod-desc" style="margin-top:10px;">'
+        + (p.delivery === 'manual' ? 'Orders for this product wait in Orders; deliver them and press Complete. ' : 'Delivered by the Chrome extension. ')
+        + 'Set each shop&#39;s selling price in <a href="/admin">Admin</a>.</p>'
+        + '</div>';
+    }
+
+    function editPanelHtml(p) {
+      const id = esc(p.code);
+      const ff = p.delivery === 'extension';
+      return '<form class="prod-panel" onsubmit="saveProductEdit(event, \'' + id + '\')">'
+        + '<div class="prod-panel-title">Edit product</div>'
+        + '<div class="prod-edit-grid">'
+        + '<div class="prod-pic">'
+        + (p.image_url ? '<img src="' + esc(p.image_url) + '" alt="" />' : '<span class="prod-thumb-empty">No picture</span>')
+        + '<label class="btn btn-secondary btn-sm">Change picture<input type="file" accept="image/png,image/jpeg,image/webp" hidden onchange="uploadProductImage(this, \'' + id + '\')" /></label>'
+        + '<small>PNG, JPG or WebP, up to 2 MB. Square looks best.</small>'
+        + '</div>'
+        + '<div>'
         + '<div class="grid-2">'
         + '<div class="field"><label>Name</label><input type="text" id="pe_name_' + id + '" maxlength="120" value="' + esc(p.name) + '" required /></div>'
         + '<div class="field"><label>Game</label><input type="text" id="pe_game_' + id + '" maxlength="60" value="' + esc(p.game) + '" required /></div>'
+        + '<div class="field"><label>Type</label><select id="pe_type_' + id + '">' + typeOptions(p.product_type) + '</select></div>'
+        + '<div class="field"><label>Region' + (ff ? ' (Free Fire is BD only)' : ' (e.g. BD, GLOBAL)') + '</label><input type="text" id="pe_region_' + id + '" maxlength="20" value="' + esc(p.region) + '"' + (ff ? ' disabled' : '') + ' /></div>'
         + '<div class="field"><label>Customer field</label><input type="text" id="pe_field_' + id + '" maxlength="40" value="' + esc(p.player_field) + '" /></div>'
         + '<div class="field"><label>Order in list</label><input type="number" id="pe_sort_' + id + '" min="0" max="9999" value="' + esc(p.sort_order) + '" /></div>'
         + '</div>'
         + '<div class="field"><label>Description</label><textarea id="pe_desc_' + id + '" rows="2" maxlength="1000" style="width:100%;">' + esc(p.description) + '</textarea></div>'
-        + '<div class="field"><label><input type="checkbox" id="pe_on_' + id + '"' + (p.is_active ? ' checked' : '') + ' /> Shops can import this product</label></div>'
+        + '<div class="field"><label><input type="checkbox" id="pe_on_' + id + '"' + (p.is_active ? ' checked' : '') + ' /> Active: shops can import this product</label></div>'
         + '<button type="submit" class="btn btn-primary btn-sm">Save product</button>'
-        + '</form>'
-        + '</div>';
+        + '</div></div>'
+        + '</form>';
+    }
+
+    function toggleProductPanel(kind, code) {
+      openProduct[kind] = openProduct[kind] === code ? '' : code;
+      document.getElementById('productsList').innerHTML = '<div class="prod-list">'
+        + deskProducts.map((p, i) => productRowHtml(p, i, deskProducts.length)).join('') + '</div>';
+    }
+
+    async function moveProduct(code, to) {
+      const r = await api('/super-api/products/' + encodeURIComponent(code) + '/move', { method: 'POST', body: JSON.stringify({ to }) });
+      if (!r.ok) showToast(r.error || 'Could not move it.');
+      loadProducts();
+    }
+
+    async function featureProduct(code) {
+      const r = await api('/super-api/products/' + encodeURIComponent(code) + '/feature', { method: 'POST', body: JSON.stringify({}) });
+      if (!r.ok) showToast(r.error || 'Could not change it.');
+      loadProducts();
+    }
+
+    async function deleteProduct(code) {
+      const p = deskProducts.find((row) => row.code === code);
+      if (!p || !confirm('Delete "' + p.name + '" and its ' + p.packages.length + ' package(s)? This cannot be undone.')) return;
+      const r = await api('/super-api/products/' + encodeURIComponent(code), { method: 'DELETE' });
+      showToast(r.ok ? 'Product deleted.' : (r.error || 'Delete failed.'));
+      if (r.ok) loadProducts();
+    }
+
+    function uploadProductImage(input, code) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      if (file.size > 2 * 1024 * 1024) { showToast('The picture must be 2 MB or smaller.'); return; }
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const r = await api('/super-api/products/' + encodeURIComponent(code) + '/image', {
+          method: 'POST',
+          body: JSON.stringify({ data: reader.result }),
+        });
+        showToast(r.ok ? 'Picture saved.' : (r.error || 'Upload failed.'));
+        if (r.ok) loadProducts();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function saveProductEdit(event, code) {
+      event.preventDefault();
+      const v = (key) => document.getElementById('pe_' + key + '_' + code);
+      const r = await api('/super-api/products/' + encodeURIComponent(code), {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: v('name').value,
+          game: v('game').value,
+          product_type: v('type').value,
+          region: v('region').value,
+          player_field: v('field').value,
+          sort_order: v('sort').value,
+          description: v('desc').value,
+          is_active: v('on').checked ? 1 : 0,
+        }),
+      });
+      showToast(r.ok ? 'Product saved.' : (r.error || 'Save failed.'));
+      if (r.ok) loadProducts();
     }
 
     function packageBody(prefix, key) {
@@ -1872,48 +2017,30 @@
       document.getElementById('newProductForm').classList.toggle('hidden');
     }
 
-    function toggleProductEdit(code) {
-      const form = document.getElementById('pe_' + code);
-      if (form) form.classList.toggle('hidden');
-    }
-
-    async function saveProductEdit(event, code) {
-      event.preventDefault();
-      const v = (key) => document.getElementById('pe_' + key + '_' + code);
-      const r = await api('/super-api/products/' + encodeURIComponent(code), {
-        method: 'PUT',
-        body: JSON.stringify({
-          name: v('name').value,
-          game: v('game').value,
-          player_field: v('field').value,
-          sort_order: v('sort').value,
-          description: v('desc').value,
-          is_active: v('on').checked ? 1 : 0,
-        }),
-      });
-      showToast(r.ok ? 'Product saved.' : (r.error || 'Save failed.'));
-      if (r.ok) loadProducts();
-    }
-
     async function createProduct(event) {
       event.preventDefault();
+      const fileInput = document.getElementById('npImage');
       const r = await api('/super-api/products', {
         method: 'POST',
         body: JSON.stringify({
           code: document.getElementById('npCode').value,
           name: document.getElementById('npName').value,
           game: document.getElementById('npGame').value,
+          product_type: document.getElementById('npType').value,
+          region: document.getElementById('npRegion').value,
           player_field: document.getElementById('npField').value,
           description: document.getElementById('npDesc').value,
         }),
       });
       showToast(r.ok ? 'Product added.' : (r.error || 'Could not add the product.'));
-      if (r.ok) {
-        event.target.reset();
-        document.getElementById('npField').value = 'Player UID';
-        toggleNewProduct();
-        loadProducts();
-      }
+      if (!r.ok) return;
+      if (fileInput.files && fileInput.files[0]) uploadProductImage(fileInput, r.code);
+      event.target.reset();
+      document.getElementById('npField').value = 'Player UID';
+      document.getElementById('npRegion').value = 'BD';
+      toggleNewProduct();
+      openProduct.view = r.code;
+      loadProducts();
     }
 
     function setNavOpen(open) {

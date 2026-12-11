@@ -207,7 +207,7 @@ X-API-Secret: uniqbd_sec_your_api_secret_here</code></pre>
       <!-- 3. PACKAGE CODES -->
       <section class="card" id="packages">
         <h2>3. Free Fire Package Codes</h2>
-        <p>Only the <b>BD (Bangladesh) region</b> of Free Fire is available. Use these exact <code>package_code</code> values when placing an order. You may send <code>"region": "BD"</code>; any other region is refused with <code>REGION_NOT_SUPPORTED</code>. You can also fetch your live BDT prices via <code>GET /api/reseller/v1/packages</code>.</p>
+        <p>Only the <b>BD (Bangladesh) region</b> of Free Fire is available. Use these exact <code>package_code</code> values when placing an order. You may send the package's <code>"region"</code> (<code>"BD"</code> for Free Fire, <code>"GLOBAL"</code> for PUBG Mobile UC Global); a different region is refused with <code>REGION_NOT_SUPPORTED</code>. Other products, with their own region and packages, are listed by <code>GET /api/reseller/v1/products</code>. You can also fetch your live BDT prices via <code>GET /api/reseller/v1/packages</code>.</p>
         <table>
           <thead>
             <tr><th>Package Name (BD region)</th><th><code>package_code</code></th><th>Diamonds</th></tr>

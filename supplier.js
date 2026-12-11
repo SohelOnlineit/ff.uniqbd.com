@@ -6,6 +6,8 @@
 // no wallet charge and no price needed.
 
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const REGION = 'BD';
 const REGION_NAME = 'Bangladesh';
@@ -41,7 +43,7 @@ module.exports = function makeSupplier(h) {
       `UPDATE resellers SET pay_from_wallet = CASE WHEN id = (SELECT MIN(id) FROM resellers) THEN 0 ELSE 1 END
         WHERE pay_from_wallet IS NULL`,
       `ALTER TABLE ff_packages ADD COLUMN IF NOT EXISTS region TEXT DEFAULT '${REGION}'`,
-      `UPDATE ff_packages SET region = '${REGION}' WHERE region IS NULL OR region <> '${REGION}'`,
+      `UPDATE ff_packages SET region = '${REGION}' WHERE region IS NULL`,
       `CREATE TABLE IF NOT EXISTS wallet_ledger (
         id SERIAL PRIMARY KEY,
         reseller_id INTEGER NOT NULL,
@@ -71,6 +73,13 @@ module.exports = function makeSupplier(h) {
         ON CONFLICT (code) DO NOTHING`,
       `ALTER TABLE ff_packages ADD COLUMN IF NOT EXISTS product_code TEXT DEFAULT '${FREE_FIRE_PRODUCT}'`,
       `UPDATE ff_packages SET product_code = '${FREE_FIRE_PRODUCT}' WHERE product_code IS NULL OR product_code = ''`,
+      "ALTER TABLE desk_products ADD COLUMN IF NOT EXISTS product_type TEXT DEFAULT 'Top-up'",
+      'ALTER TABLE desk_products ADD COLUMN IF NOT EXISTS is_featured INTEGER DEFAULT 0',
+      'ALTER TABLE desk_products ADD COLUMN IF NOT EXISTS image_url TEXT',
+      `UPDATE desk_products SET region = '${REGION}' WHERE code = '${FREE_FIRE_PRODUCT}' AND region <> '${REGION}'`,
+      `UPDATE ff_packages p SET region = d.region FROM desk_products d
+        WHERE d.code = COALESCE(p.product_code, '${FREE_FIRE_PRODUCT}') AND p.region IS DISTINCT FROM d.region`,
+      'CREATE TABLE IF NOT EXISTS desk_seeds (name TEXT PRIMARY KEY, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)',
     ];
     for (const sql of statements) {
       try {
@@ -79,6 +88,31 @@ module.exports = function makeSupplier(h) {
         console.error('supplier schema:', dbError(err));
       }
     }
+    try {
+      seedPubgGlobal();
+    } catch (err) {
+      console.error('supplier seed:', dbError(err));
+    }
+  }
+
+  // PUBG Mobile UC for global accounts, delivered by hand. Added once; costs and shop prices are set by staff.
+  function seedPubgGlobal() {
+    if (pgOne("SELECT name FROM desk_seeds WHERE name = 'pubg_global_v1'")) return;
+    const code = 'PUBG_UC_GLOBAL';
+    if (!pgOne(`SELECT code FROM desk_products WHERE code = '${code}'`)) {
+      pg(`INSERT INTO desk_products (code, name, game, region, description, player_field, product_type, sort_order, is_active, image_url)
+        VALUES ('${code}', 'PUBG Mobile UC (Global)', 'PUBG Mobile', 'GLOBAL',
+          'PUBG Mobile UC for global server accounts. Topped up to the Player ID by our team.',
+          'Player ID', 'Top-up', (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM desk_products), 1,
+          '/product-images/pubg-mobile-uc-global.svg')`);
+    }
+    const packs = [[60, '60 UC'], [325, '325 UC'], [660, '660 UC'], [1800, '1800 UC'], [3850, '3850 UC'], [8100, '8100 UC']];
+    for (const [amount, name] of packs) {
+      pg(`INSERT INTO ff_packages (package_code, name, diamonds, unipin_uc_cost, is_active, region, product_code)
+        SELECT 'PUBG_GL_${amount}UC', '${name}', ${amount}, 0, 1, 'GLOBAL', '${code}'
+        WHERE NOT EXISTS (SELECT 1 FROM ff_packages WHERE package_code = 'PUBG_GL_${amount}UC')`);
+    }
+    pg("INSERT INTO desk_seeds (name) VALUES ('pubg_global_v1') ON CONFLICT (name) DO NOTHING");
   }
 
   // ---------- shops ----------
@@ -111,12 +145,15 @@ module.exports = function makeSupplier(h) {
 
   // ---------- region ----------
 
-  function regionError(body) {
-    const raw = String((body && (body.region || body.server)) || '').trim().toLowerCase();
-    if (!raw || raw === 'bd' || raw === 'bangladesh' || raw === 'bgd') return null;
+  // A shop may send the region it expects; it must be the package's own region (BD for Free Fire).
+  function regionError(body, pack) {
+    const asked = regionKey(body && (body.region || body.server));
+    const own = (pack && pack.region) || REGION;
+    if (!asked || asked === own) return null;
+    const label = own === REGION ? `${REGION} (${REGION_NAME})` : own;
     return {
       status: 400,
-      body: { ok: false, code: 'REGION_NOT_SUPPORTED', error: `Only the ${REGION} (${REGION_NAME}) region of Free Fire is available.` },
+      body: { ok: false, code: 'REGION_NOT_SUPPORTED', error: `This package is for the ${label} region only.` },
     };
   }
 
@@ -390,18 +427,19 @@ module.exports = function makeSupplier(h) {
         COALESCE(p.region, '${REGION}') AS region, COALESCE(p.product_code, '${FREE_FIRE_PRODUCT}') AS product_code,
         COALESCE(r.price_bdt, 0) AS price_bdt,
         COALESCE(r.is_active, 1) AS shop_active
+        , COALESCE(d.game, 'Free Fire') AS game
       FROM ff_packages p
+      LEFT JOIN desk_products d ON d.code = COALESCE(p.product_code, '${FREE_FIRE_PRODUCT}')
       LEFT JOIN LATERAL (
         SELECT price_bdt, is_active FROM reseller_prices
         WHERE reseller_id = ${Number(shopId)} AND package_code = p.package_code
         ORDER BY id DESC LIMIT 1
       ) r ON true
-      WHERE COALESCE(p.region, '${REGION}') = '${REGION}'
-      ORDER BY p.id`).map((row) => ({
+      ORDER BY COALESCE(d.sort_order, 0), p.id`).map((row) => ({
       package_code: row.package_code,
       product_code: row.product_code,
       name: row.name,
-      game: 'Free Fire',
+      game: row.game || 'Free Fire',
       region: row.region,
       diamonds: num(row.diamonds),
       unipin_uc_cost: num(row.unipin_uc_cost),
@@ -795,8 +833,7 @@ module.exports = function makeSupplier(h) {
   function apiProducts(shop) {
     const wallet = on(shop.pay_from_wallet);
     const open = priceList(shop.id).filter((row) => row.global_active && row.shop_active && (!wallet || row.price_bdt > 0));
-    const products = pgJson(`SELECT code, name, game, region, description, player_field
-      FROM desk_products WHERE is_active = 1 ORDER BY sort_order, code`);
+    const products = productRows().filter((row) => on(row.is_active));
     return {
       ok: true,
       products: products
@@ -806,6 +843,9 @@ module.exports = function makeSupplier(h) {
           game: product.game,
           region: product.region,
           description: product.description || '',
+          product_type: product.product_type || 'Top-up',
+          featured: on(product.is_featured),
+          image_url: product.image_url || '',
           delivery: deliveryOf(product.code),
           customer_inputs: [{
             label: product.player_field || 'Player UID',
@@ -828,11 +868,29 @@ module.exports = function makeSupplier(h) {
 
   // ---------- products (desk admin) ----------
 
-  // Every product with its packages and how many shops can buy each one.
-  function adminProducts() {
-    const products = pgJson(`SELECT code, name, game, region, description, player_field, sort_order, is_active,
+  const PRODUCT_TYPES = ['Top-up', 'Gift card', 'Voucher', 'Subscription', 'Other'];
+  const IMAGE_DIR = path.join(__dirname, 'data', 'product-images');
+  const IMAGE_MAX_BYTES = 2 * 1024 * 1024;
+
+  // "bd", "Bangladesh" -> BD; "global", "worldwide" -> GLOBAL; anything else in capitals.
+  function regionKey(value) {
+    const raw = String(value || '').trim().toLowerCase();
+    if (!raw) return '';
+    if (raw === 'bd' || raw === 'bangladesh' || raw === 'bgd') return 'BD';
+    if (raw === 'global' || raw === 'gl' || raw === 'world' || raw === 'worldwide') return 'GLOBAL';
+    return raw.toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 20);
+  }
+
+  function productRows() {
+    return pgJson(`SELECT code, name, game, region, description, player_field, sort_order, is_active,
+        COALESCE(product_type, 'Top-up') AS product_type, COALESCE(is_featured, 0) AS is_featured, image_url,
         to_char(created_at, 'YYYY-MM-DD') AS created_at
       FROM desk_products ORDER BY sort_order, code`);
+  }
+
+  // Every product with its packages and how many shops can buy each one.
+  function adminProducts() {
+    const products = productRows();
     const packages = pgJson(`SELECT p.id, p.package_code, p.name, p.diamonds, p.unipin_uc_cost, p.is_active,
         COALESCE(p.region, '${REGION}') AS region, COALESCE(p.product_code, '${FREE_FIRE_PRODUCT}') AS product_code,
         (SELECT COUNT(DISTINCT rp.reseller_id) FROM reseller_prices rp
@@ -840,19 +898,8 @@ module.exports = function makeSupplier(h) {
         (SELECT COUNT(*) FROM fulfillment_orders fo WHERE fo.package_code = p.package_code) AS orders
       FROM ff_packages p ORDER BY p.id`);
     const shops = pgOne('SELECT COUNT(*) AS n FROM resellers') || {};
-    return products.map((product) => ({
-      code: product.code,
-      name: product.name,
-      game: product.game,
-      region: product.region,
-      description: product.description || '',
-      player_field: product.player_field || 'Player UID',
-      sort_order: num(product.sort_order),
-      is_active: on(product.is_active) ? 1 : 0,
-      delivery: deliveryOf(product.code),
-      created_at: product.created_at,
-      shop_count: num(shops.n),
-      packages: packages
+    return products.map((product) => {
+      const own = packages
         .filter((row) => row.product_code === product.code)
         .map((row) => ({
           id: num(row.id),
@@ -864,8 +911,28 @@ module.exports = function makeSupplier(h) {
           is_active: on(row.is_active) ? 1 : 0,
           shops_priced: num(row.shops_priced),
           orders: num(row.orders),
-        })),
-    }));
+        }));
+      const costs = own.filter((row) => row.is_active && row.unipin_uc_cost > 0).map((row) => row.unipin_uc_cost);
+      return {
+        code: product.code,
+        name: product.name,
+        game: product.game,
+        region: product.region,
+        description: product.description || '',
+        player_field: product.player_field || 'Player UID',
+        product_type: product.product_type || 'Top-up',
+        image_url: product.image_url || '',
+        sort_order: num(product.sort_order),
+        is_active: on(product.is_active) ? 1 : 0,
+        is_featured: on(product.is_featured) ? 1 : 0,
+        delivery: deliveryOf(product.code),
+        created_at: product.created_at,
+        shop_count: num(shops.n),
+        cost_from: costs.length ? Math.min(...costs) : 0,
+        orders: own.reduce((sum, row) => sum + row.orders, 0),
+        packages: own,
+      };
+    });
   }
 
   // Free Fire is delivered by the Chrome extension. Every other product waits for staff to deliver it by hand.
@@ -880,7 +947,7 @@ module.exports = function makeSupplier(h) {
     return deliveryOf(row ? row.product_code : FREE_FIRE_PRODUCT);
   }
 
-  // Adds a package to a product (id is null) or changes one.
+  // Adds a package to a product (id is null) or changes one. A package takes its product's region.
   function savePackage(productCode, id, body) {
     const text = (value, max) => String(value == null ? '' : value).trim().slice(0, max);
     const name = text(body.name, 120);
@@ -896,9 +963,8 @@ module.exports = function makeSupplier(h) {
         is_active = ${active} WHERE id = ${Number(id)}`);
       return { status: 200, body: { ok: true, id: Number(id) } };
     }
-    if (!pgOne(`SELECT code FROM desk_products WHERE code = ${sqlString(productCode)}`)) {
-      return { status: 404, body: { ok: false, error: 'Product not found.' } };
-    }
+    const product = pgOne(`SELECT code, region FROM desk_products WHERE code = ${sqlString(productCode)}`);
+    if (!product) return { status: 404, body: { ok: false, error: 'Product not found.' } };
     const clean = (value) => String(value).toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
     let code = clean(text(body.package_code, 40));
     const taken = (value) => Boolean(pgOne(`SELECT id FROM ff_packages WHERE package_code = ${sqlString(value)} LIMIT 1`));
@@ -912,7 +978,8 @@ module.exports = function makeSupplier(h) {
     }
     if (taken(code)) return { status: 409, body: { ok: false, error: 'That package code is already used.' } };
     pg(`INSERT INTO ff_packages (package_code, name, diamonds, unipin_uc_cost, is_active, region, product_code)
-      VALUES (${sqlString(code)}, ${sqlString(name)}, ${amount}, ${cost}, ${active}, '${REGION}', ${sqlString(productCode)})`);
+      VALUES (${sqlString(code)}, ${sqlString(name)}, ${amount}, ${cost}, ${active}, ${sqlString(product.region || REGION)},
+        ${sqlString(productCode)})`);
     const made = pgOne(`SELECT id FROM ff_packages WHERE package_code = ${sqlString(code)} LIMIT 1`);
     return { status: 200, body: { ok: true, id: num(made && made.id), package_code: code } };
   }
@@ -937,16 +1004,21 @@ module.exports = function makeSupplier(h) {
     const game = text(body.game, 60);
     const description = text(body.description, 1000);
     const playerField = text(body.player_field, 40) || 'Player UID';
+    const type = PRODUCT_TYPES.includes(body.product_type) ? body.product_type : 'Top-up';
     const sortOrder = Math.max(0, Math.min(9999, Math.round(Number(body.sort_order) || 0)));
     const active = body.is_active === false || Number(body.is_active) === 0 ? 0 : 1;
+    // Free Fire is delivered by the extension, which only knows Bangladesh accounts.
+    const region = code === FREE_FIRE_PRODUCT ? REGION : (regionKey(body.region) || REGION);
     if (!name || !game) return { status: 400, body: { ok: false, error: 'Name and game are required.' } };
+    if (!/^[A-Z0-9_]{2,20}$/.test(region)) return { status: 400, body: { ok: false, error: 'Region: e.g. BD or GLOBAL.' } };
     if (code) {
       if (!pgOne(`SELECT code FROM desk_products WHERE code = ${sqlString(code)}`)) {
         return { status: 404, body: { ok: false, error: 'Product not found.' } };
       }
-      pg(`UPDATE desk_products SET name = ${sqlString(name)}, game = ${sqlString(game)},
-        description = ${sqlString(description)}, player_field = ${sqlString(playerField)},
+      pg(`UPDATE desk_products SET name = ${sqlString(name)}, game = ${sqlString(game)}, region = ${sqlString(region)},
+        description = ${sqlString(description)}, player_field = ${sqlString(playerField)}, product_type = ${sqlString(type)},
         sort_order = ${sortOrder}, is_active = ${active} WHERE code = ${sqlString(code)}`);
+      pg(`UPDATE ff_packages SET region = ${sqlString(region)} WHERE product_code = ${sqlString(code)}`);
       return { status: 200, body: { ok: true, code } };
     }
     const newCode = text(body.code, 40).toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
@@ -956,10 +1028,95 @@ module.exports = function makeSupplier(h) {
     if (pgOne(`SELECT code FROM desk_products WHERE code = ${sqlString(newCode)}`)) {
       return { status: 409, body: { ok: false, error: 'That code is already used.' } };
     }
-    pg(`INSERT INTO desk_products (code, name, game, region, description, player_field, sort_order, is_active)
-      VALUES (${sqlString(newCode)}, ${sqlString(name)}, ${sqlString(game)}, '${REGION}', ${sqlString(description)},
-        ${sqlString(playerField)}, ${body.sort_order == null || body.sort_order === '' ? '(SELECT COALESCE(MAX(sort_order), 0) + 1 FROM desk_products)' : sortOrder}, ${active})`);
+    pg(`INSERT INTO desk_products (code, name, game, region, description, player_field, product_type, sort_order, is_active)
+      VALUES (${sqlString(newCode)}, ${sqlString(name)}, ${sqlString(game)}, ${sqlString(region)}, ${sqlString(description)},
+        ${sqlString(playerField)}, ${sqlString(type)},
+        ${body.sort_order == null || body.sort_order === '' ? '(SELECT COALESCE(MAX(sort_order), 0) + 1 FROM desk_products)' : sortOrder}, ${active})`);
     return { status: 200, body: { ok: true, code: newCode } };
+  }
+
+  // Moves a product to the top, one up or one down, then numbers the list again.
+  function moveProduct(code, to) {
+    const codes = productRows().map((row) => row.code);
+    const at = codes.indexOf(code);
+    if (at < 0) return { status: 404, body: { ok: false, error: 'Product not found.' } };
+    codes.splice(at, 1);
+    const next = to === 'top' ? 0 : to === 'up' ? Math.max(0, at - 1) : to === 'down' ? Math.min(codes.length, at + 1) : at;
+    codes.splice(next, 0, code);
+    codes.forEach((item, index) => pg(`UPDATE desk_products SET sort_order = ${index + 1} WHERE code = ${sqlString(item)}`));
+    return { status: 200, body: { ok: true } };
+  }
+
+  function featureProduct(code) {
+    const row = pgOne(`SELECT COALESCE(is_featured, 0) AS is_featured FROM desk_products WHERE code = ${sqlString(code)}`);
+    if (!row) return { status: 404, body: { ok: false, error: 'Product not found.' } };
+    const next = on(row.is_featured) ? 0 : 1;
+    pg(`UPDATE desk_products SET is_featured = ${next} WHERE code = ${sqlString(code)}`);
+    return { status: 200, body: { ok: true, is_featured: next } };
+  }
+
+  // Free Fire, and a product with orders, are kept: turn the product off instead.
+  function deleteProduct(code) {
+    if (code === FREE_FIRE_PRODUCT) return { status: 400, body: { ok: false, error: 'Free Fire cannot be deleted. Turn it off instead.' } };
+    const row = pgOne(`SELECT code, image_url FROM desk_products WHERE code = ${sqlString(code)}`);
+    if (!row) return { status: 404, body: { ok: false, error: 'Product not found.' } };
+    const used = pgOne(`SELECT COUNT(*) AS n FROM fulfillment_orders
+      WHERE package_code IN (SELECT package_code FROM ff_packages WHERE product_code = ${sqlString(code)})`) || {};
+    if (num(used.n) > 0) {
+      return { status: 400, body: { ok: false, error: 'This product has orders. Turn it off instead of deleting it.' } };
+    }
+    pg(`DELETE FROM reseller_prices WHERE package_code IN (SELECT package_code FROM ff_packages WHERE product_code = ${sqlString(code)})`);
+    pg(`DELETE FROM ff_packages WHERE product_code = ${sqlString(code)}`);
+    pg(`DELETE FROM desk_products WHERE code = ${sqlString(code)}`);
+    removeUploadedImage(row.image_url);
+    return { status: 200, body: { ok: true } };
+  }
+
+  // ---------- product pictures ----------
+
+  // PNG, JPEG or WebP, told apart by their first bytes (never by what the browser claims).
+  function imageKind(bytes) {
+    if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'png';
+    if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg';
+    if (bytes.length > 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'webp';
+    return '';
+  }
+
+  function removeUploadedImage(url) {
+    const match = /^\/product-images\/(u-[a-z0-9-]{1,80}\.(?:png|jpg|webp))$/.exec(String(url || ''));
+    if (!match) return;
+    try { fs.unlinkSync(path.join(IMAGE_DIR, match[1])); } catch { /* already gone */ }
+  }
+
+  // Saves a picture sent as a data URL and makes it the product's picture.
+  function saveProductImage(code, body) {
+    const row = pgOne(`SELECT code, image_url FROM desk_products WHERE code = ${sqlString(code)}`);
+    if (!row) return { status: 404, body: { ok: false, error: 'Product not found.' } };
+    const match = /^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=]+)$/.exec(String(body.data || ''));
+    if (!match) return { status: 400, body: { ok: false, error: 'Choose a PNG, JPG or WebP picture.' } };
+    const bytes = Buffer.from(match[1], 'base64');
+    if (bytes.length > IMAGE_MAX_BYTES) return { status: 400, body: { ok: false, error: 'The picture must be 2 MB or smaller.' } };
+    const kind = imageKind(bytes);
+    if (!kind) return { status: 400, body: { ok: false, error: 'Only PNG, JPG or WebP pictures.' } };
+    fs.mkdirSync(IMAGE_DIR, { recursive: true });
+    const slug = code.toLowerCase().replace(/_/g, '-').slice(0, 40);
+    const file = `u-${slug}-${Date.now().toString(36)}.${kind}`;
+    fs.writeFileSync(path.join(IMAGE_DIR, file), bytes);
+    const url = `/product-images/${file}`;
+    pg(`UPDATE desk_products SET image_url = ${sqlString(url)} WHERE code = ${sqlString(code)}`);
+    removeUploadedImage(row.image_url);
+    return { status: 200, body: { ok: true, image_url: url } };
+  }
+
+  // The file behind /product-images/<name>: uploads first, then pictures shipped with the desk.
+  function productImageFile(name) {
+    if (!/^[a-z0-9-]{1,90}\.(?:png|jpg|webp|svg)$/.test(name)) return null;
+    if (!name.endsWith('.svg')) {
+      const uploaded = path.join(IMAGE_DIR, name);
+      if (fs.existsSync(uploaded)) return uploaded;
+    }
+    const shipped = path.join(__dirname, 'public', 'product-images', name);
+    return fs.existsSync(shipped) ? shipped : null;
   }
 
   // ---------- routes ----------
@@ -1100,9 +1257,24 @@ module.exports = function makeSupplier(h) {
         reply(deletePackage(Number(packageMatch[1])));
         return true;
       }
+      const productAction = pathname.match(/^\/super-api\/products\/([A-Z0-9_]{2,40})\/(move|feature|image)$/);
+      if (productAction && req.method === 'POST') {
+        if (productAction[2] === 'move') reply(moveProduct(productAction[1], String((await json()).to || '')));
+        else if (productAction[2] === 'feature') reply(featureProduct(productAction[1]));
+        else {
+          let body = {};
+          try { body = JSON.parse(await readBody(req, 3 * 1024 * 1024) || '{}'); } catch { body = {}; }
+          reply(saveProductImage(productAction[1], body));
+        }
+        return true;
+      }
       const productMatch = pathname.match(/^\/super-api\/products\/([A-Z0-9_]{2,40})$/);
       if (productMatch && req.method === 'PUT') {
         reply(saveProduct(productMatch[1], await json()));
+        return true;
+      }
+      if (productMatch && req.method === 'DELETE') {
+        reply(deleteProduct(productMatch[1]));
         return true;
       }
       const orderMatch = pathname.match(/^\/super-api\/orders\/(\d+)\/(complete|cancel|retry)$/);
@@ -1125,6 +1297,7 @@ module.exports = function makeSupplier(h) {
   }
 
   return {
+    productImageFile,
     packageDelivery,
     FREE_FIRE_PRODUCT,
     REGION,

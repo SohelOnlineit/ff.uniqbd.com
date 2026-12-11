@@ -38,6 +38,7 @@ const types = {
   '.html': 'text/html; charset=utf-8',
   '.png': 'image/png',
   '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
   '.css': 'text/css',
   '.js': 'text/javascript',
   '.zip': 'application/zip',
@@ -61,13 +62,13 @@ function sendJson(res, status, obj) {
   send(res, status, JSON.stringify(obj), 'application/json; charset=utf-8');
 }
 
-function readBody(req) {
+function readBody(req, limit = 20000) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > 20000) {
+      if (size > limit) {
         reject(new Error('too large'));
         req.destroy();
         return;
@@ -804,9 +805,9 @@ function resellerAuth(req) {
 }
 
 function matchPackage(input) {
-  const all = pgJson(`SELECT package_code, name, diamonds, is_active, unipin_uc_cost,
+  const all = pgJson(`SELECT package_code, name, diamonds, is_active, unipin_uc_cost, COALESCE(region, 'BD') AS region,
       COALESCE(product_code, '${supplier.FREE_FIRE_PRODUCT}') AS product_code FROM ff_packages
-    WHERE COALESCE(region, 'BD') = 'BD' ORDER BY id`);
+    ORDER BY id`);
   // Name and diamond guesses are for Free Fire only; other products are ordered by package_code.
   const packages = all.filter((row) => row.product_code === supplier.FREE_FIRE_PRODUCT);
   const code = String(input.package_code || '').trim().toUpperCase();
@@ -971,10 +972,10 @@ function placeResellerOrder(reseller, body, ip) {
   const playerUid = String(body.player_uid || '').trim().slice(0, 120);
   const quantity = Math.min(20, Math.max(1, Math.round(Number(body.quantity) || 1)));
   if (!orderId) return { status: 400, body: { ok: false, error: 'order_id is required' } };
-  const regionProblem = supplier.regionError(body);
-  if (regionProblem) return regionProblem;
   const pack = matchPackage(body);
   if (!pack) return { status: 400, body: { ok: false, code: 'PACKAGE_NOT_FOUND', error: 'Unknown package' } };
+  const regionProblem = supplier.regionError(body, pack);
+  if (regionProblem) return regionProblem;
   // Free Fire needs a numeric player UID; a product delivered by hand takes any customer detail.
   const manual = pack.product_code !== supplier.FREE_FIRE_PRODUCT;
   if (manual ? playerUid.length < 2 : !/^\d{5,20}$/.test(playerUid)) {
@@ -2067,7 +2068,8 @@ try {
 function openToEveryone(pathname) {
   return pathname.startsWith('/api/reseller/v1/')
     || pathname === '/user' || pathname.startsWith('/user/') || pathname.startsWith('/user-api/')
-    || pathname === '/docs' || pathname === '/logo.webp' || pathname === '/logo.png' || pathname === '/favicon.webp';
+    || pathname === '/docs' || pathname === '/logo.webp' || pathname === '/logo.png' || pathname === '/favicon.webp'
+    || pathname.startsWith('/product-images/');
 }
 
 const makeSupplier = require('./supplier');
@@ -2500,6 +2502,21 @@ const server = http.createServer(async (req, res) => {
     pathname.startsWith('/api')
   ) {
     return sendJson(res, 503, { ok: false, error: 'This action is not available yet.' });
+  }
+
+  // Product pictures: staff uploads (data/product-images) and pictures shipped with the desk.
+  if (pathname.startsWith('/product-images/') && req.method === 'GET') {
+    const picture = supplier.productImageFile(pathname.slice('/product-images/'.length));
+    if (!picture) return send(res, 404, 'Not found', 'text/plain; charset=utf-8');
+    res.writeHead(200, {
+      'Content-Type': types[path.extname(picture).toLowerCase()] || 'application/octet-stream',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+      'Cache-Control': 'public, max-age=3600',
+    });
+    fs.createReadStream(picture).pipe(res);
+    return;
   }
 
   const rel = publicFile(pathname);

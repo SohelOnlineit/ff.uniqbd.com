@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b1408"/>
+      <stop offset="0.55" stop-color="#3a2408"/>
+      <stop offset="1" stop-color="#7a3d06"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.5">
+      <stop offset="0" stop-color="#ffb52e" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffb52e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="coin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe58a"/>
+      <stop offset="0.5" stop-color="#f6b62b"/>
+      <stop offset="1" stop-color="#b66d06"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff2c0"/>
+      <stop offset="1" stop-color="#8a4f05"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="72" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="72" fill="url(#glow)"/>
+  <g stroke="#ffcc55" stroke-opacity="0.18" stroke-width="2" fill="none">
+    <circle cx="256" cy="212" r="168"/>
+    <circle cx="256" cy="212" r="196"/>
+  </g>
+  <g transform="translate(256 212)">
+    <circle r="118" fill="url(#rim)"/>
+    <circle r="104" fill="url(#coin)"/>
+    <circle r="90" fill="none" stroke="#a65f05" stroke-width="4" stroke-dasharray="6 9"/>
+    <text y="30" text-anchor="middle" font-family="Arial Black, Arial, Helvetica, sans-serif" font-weight="900"
+      font-size="92" fill="#6b3a02" letter-spacing="-2">UC</text>
+  </g>
+  <g transform="translate(372 120) rotate(18)">
+    <circle r="40" fill="url(#rim)"/>
+    <circle r="34" fill="url(#coin)"/>
+    <text y="11" text-anchor="middle" font-family="Arial Black, Arial, Helvetica, sans-serif" font-weight="900"
+      font-size="30" fill="#6b3a02">UC</text>
+  </g>
+  <text x="256" y="404" text-anchor="middle" font-family="Arial Black, Arial, Helvetica, sans-serif" font-weight="900"
+    font-size="52" fill="#ffffff" letter-spacing="2">PUBG MOBILE</text>
+  <rect x="166" y="428" width="180" height="44" rx="22" fill="#ffb52e"/>
+  <text x="256" y="459" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-weight="700"
+    font-size="24" fill="#2a1a04" letter-spacing="3">GLOBAL</text>
+</svg>
