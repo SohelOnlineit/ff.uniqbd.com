@@ -1,0 +1,33 @@
+[Unit]
+Description=manage.uniqbd.com (FF fulfillment desk)
+After=network-online.target postgresql.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=uniqmanage
+Group=uniqmanage
+WorkingDirectory=/var/www/manage.uniqbd.com
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3010
+# server.js reads .env itself as well; it removes RESET_ADMIN_PASSWORD from it after use.
+EnvironmentFile=/var/www/manage.uniqbd.com/.env
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+# Writes only inside /var/www/manage.uniqbd.com (data/backups, .env) and its private /tmp.
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
