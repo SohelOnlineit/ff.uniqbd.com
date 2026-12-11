@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # First-time setup (safe to run again): system user, folder rights, systemd unit,
-# HTTP-only nginx site. Does not touch amarpin.com, pay.uniqbd.com or the database.
+# nginx proxy snippet. Does not touch amarpin.com, pay.uniqbd.com or the database.
 set -euo pipefail
 [[ "${EUID}" -eq 0 ]] || { echo "Run as root: sudo bash deploy/ubuntu/install.sh" >&2; exit 1; }
 
@@ -32,14 +32,10 @@ systemctl daemon-reload
 systemctl enable "${SERVICE}"
 systemctl restart "${SERVICE}"
 
-echo "==> nginx (HTTP only until enable-tls.sh)"
-install -d -m 755 "${ACME_ROOT}"
-CONF="${NGINX_VHOST_DIR}/${DOMAIN}.conf"
-if [[ -f "${CONF}" ]] && grep -q "listen 443" "${CONF}"; then
-  echo "    ${CONF} already has TLS; left as is"
-else
-  install -m 644 "${SCRIPT_DIR}/nginx-${DOMAIN}.http.conf" "${CONF}"
-fi
+echo "==> nginx snippet"
+# The aaPanel site file includes this snippet (see README); its SSL lines are left alone.
+install -d -m 755 /www/server/panel/vhost/nginx/manage-uniqbd
+install -m 644 "${SCRIPT_DIR}/nginx-${DOMAIN}.snippet.conf" /www/server/panel/vhost/nginx/manage-uniqbd/proxy.conf
 "${NGINX_BIN}" -t
 "${NGINX_BIN}" -s reload
 
