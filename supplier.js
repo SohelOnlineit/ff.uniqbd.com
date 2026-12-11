@@ -9,6 +9,7 @@ const crypto = require('crypto');
 
 const REGION = 'BD';
 const REGION_NAME = 'Bangladesh';
+const FREE_FIRE_PRODUCT = 'FREE_FIRE_BD';
 const CLOSED = ['CANCELLED', 'LOGIN_FAILED'];
 const PARTNER_COOKIE = 'uq_partner';
 const PARTNER_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -52,6 +53,24 @@ module.exports = function makeSupplier(h) {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )`,
       'CREATE INDEX IF NOT EXISTS wallet_ledger_reseller_idx ON wallet_ledger (reseller_id, id)',
+      // Products a shop can import. Each package belongs to one product; Free Fire (BD) comes first.
+      `CREATE TABLE IF NOT EXISTS desk_products (
+        code TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        game TEXT NOT NULL,
+        region TEXT NOT NULL,
+        description TEXT,
+        player_field TEXT NOT NULL DEFAULT 'Player UID',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )`,
+      `INSERT INTO desk_products (code, name, game, region, description, player_field, sort_order)
+        VALUES ('${FREE_FIRE_PRODUCT}', 'Free Fire Diamond (BD)', 'Free Fire', '${REGION}',
+          'Free Fire diamonds and memberships for Bangladesh server accounts. Delivered to the Player UID.', 'Player UID', 1)
+        ON CONFLICT (code) DO NOTHING`,
+      `ALTER TABLE ff_packages ADD COLUMN IF NOT EXISTS product_code TEXT DEFAULT '${FREE_FIRE_PRODUCT}'`,
+      `UPDATE ff_packages SET product_code = '${FREE_FIRE_PRODUCT}' WHERE product_code IS NULL OR product_code = ''`,
     ];
     for (const sql of statements) {
       try {
@@ -368,7 +387,7 @@ module.exports = function makeSupplier(h) {
 
   function priceList(shopId) {
     return pgJson(`SELECT p.package_code, p.name, p.diamonds, p.unipin_uc_cost, p.is_active AS global_active,
-        COALESCE(p.region, '${REGION}') AS region,
+        COALESCE(p.region, '${REGION}') AS region, COALESCE(p.product_code, '${FREE_FIRE_PRODUCT}') AS product_code,
         COALESCE(r.price_bdt, 0) AS price_bdt,
         COALESCE(r.is_active, 1) AS shop_active
       FROM ff_packages p
@@ -380,6 +399,7 @@ module.exports = function makeSupplier(h) {
       WHERE COALESCE(p.region, '${REGION}') = '${REGION}'
       ORDER BY p.id`).map((row) => ({
       package_code: row.package_code,
+      product_code: row.product_code,
       name: row.name,
       game: 'Free Fire',
       region: row.region,
@@ -771,6 +791,36 @@ module.exports = function makeSupplier(h) {
     };
   }
 
+  // The products a shop can import, each with the packages open to it and its price.
+  function apiProducts(shop) {
+    const wallet = on(shop.pay_from_wallet);
+    const open = priceList(shop.id).filter((row) => row.global_active && row.shop_active && (!wallet || row.price_bdt > 0));
+    const products = pgJson(`SELECT code, name, game, region, description, player_field
+      FROM desk_products WHERE is_active = 1 ORDER BY sort_order, code`);
+    return {
+      ok: true,
+      products: products
+        .map((product) => ({
+          product_code: product.code,
+          name: product.name,
+          game: product.game,
+          region: product.region,
+          description: product.description || '',
+          customer_inputs: [{ label: product.player_field || 'Player UID', required: true, digits_only: true }],
+          packages: open
+            .filter((row) => row.product_code === product.code)
+            .map((row) => ({
+              package_code: row.package_code,
+              name: row.name,
+              region: row.region,
+              diamonds: row.diamonds,
+              price_bdt: row.price_bdt,
+            })),
+        }))
+        .filter((product) => product.packages.length > 0),
+    };
+  }
+
   // ---------- routes ----------
 
   // Returns true when it answered the request.
@@ -780,7 +830,7 @@ module.exports = function makeSupplier(h) {
     const reply = (result) => sendJson(res, result.status, result.body);
 
     // Reseller API (API key + secret)
-    if (pathname === '/api/reseller/v1/balance' || pathname === '/api/reseller/v1/packages'
+    if (pathname === '/api/reseller/v1/balance' || pathname === '/api/reseller/v1/packages' || pathname === '/api/reseller/v1/products'
       || (pathname.startsWith('/api/reseller/v1/order/') && req.method === 'GET')) {
       if (req.method !== 'GET') return false;
       const shop = shopForApi(req);
@@ -788,6 +838,7 @@ module.exports = function makeSupplier(h) {
       if (rateLimited(shop.id)) { sendJson(res, 429, { ok: false, code: 'RATE_LIMITED', error: 'Too many requests.' }); return true; }
       if (pathname === '/api/reseller/v1/balance') sendJson(res, 200, apiBalance(shop));
       else if (pathname === '/api/reseller/v1/packages') sendJson(res, 200, apiPackages(shop));
+      else if (pathname === '/api/reseller/v1/products') sendJson(res, 200, apiProducts(shop));
       else {
         let orderId = '';
         try { orderId = decodeURIComponent(pathname.slice('/api/reseller/v1/order/'.length)); } catch { orderId = ''; }

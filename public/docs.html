@@ -375,6 +375,8 @@ print(res.status_code, res.json())</code></pre>
         <div class="endpoint"><span class="badge get">GET</span> https://manage.uniqbd.com/api/reseller/v1/order/{order_id}</div>
         <div class="endpoint"><span class="badge get">GET</span> https://manage.uniqbd.com/api/reseller/v1/balance</div>
         <div class="endpoint"><span class="badge get">GET</span> https://manage.uniqbd.com/api/reseller/v1/packages</div>
+        <div class="endpoint"><span class="badge get">GET</span> https://manage.uniqbd.com/api/reseller/v1/products</div>
+        <p><code>/products</code> lists the products you can import into your shop (today: <b>Free Fire Diamond (BD)</b>), each with its <code>customer_inputs</code> and the packages open to you at your price. Use each package's <code>package_code</code> when ordering.</p>
         <p>Example response from <code>GET /api/reseller/v1/balance</code>:</p>
         <div class="code-wrap">
           <button class="copy-btn" onclick="copyCode(this)">Copy</button>
