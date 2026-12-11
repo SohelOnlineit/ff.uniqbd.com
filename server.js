@@ -1725,20 +1725,47 @@ async function probeUniqbdWebhook() {
   }
 }
 
-function loadDeskOrders() {
-  const columns = `id, uniqbd_order_utr, player_uid, package_code, package_name, quantity,
+// The dashboard reloads every 15 seconds, so it carries the newest orders and every order that
+// still needs the desk, not the whole history. An older order is found with the order search.
+const DASH_RECENT_ORDERS = 300;
+const DASH_MAX_ORDERS = 1000;
+const ORDER_SEARCH_LIMIT = 50;
+const DESK_ORDER_COLUMNS = `id, uniqbd_order_utr, player_uid, package_code, package_name, quantity,
            method_used, status, status_reason, receipt_note, webhook_status, created_at`;
+
+// whereOld is the same filter for a desk made before shop_order_number existed.
+function selectDeskOrders(where, whereOld, limit) {
   try {
-    return pgJson(`SELECT ${columns}, shop_order_number FROM fulfillment_orders ORDER BY id DESC`);
+    return pgJson(`SELECT ${DESK_ORDER_COLUMNS}, shop_order_number FROM fulfillment_orders
+      WHERE ${where} ORDER BY id DESC LIMIT ${Number(limit)}`);
   } catch (err) {
     console.error('dashboard orders:', dbError(err));
   }
   try {
-    return pgJson(`SELECT ${columns}, '' AS shop_order_number FROM fulfillment_orders ORDER BY id DESC`);
+    return pgJson(`SELECT ${DESK_ORDER_COLUMNS}, '' AS shop_order_number FROM fulfillment_orders
+      WHERE ${whereOld} ORDER BY id DESC LIMIT ${Number(limit)}`);
   } catch (err) {
     console.error('dashboard orders:', dbError(err));
     return [];
   }
+}
+
+function loadDeskOrders() {
+  const where = `id >= COALESCE((SELECT id FROM fulfillment_orders ORDER BY id DESC OFFSET ${DASH_RECENT_ORDERS - 1} LIMIT 1), 0)
+      OR status NOT IN ('COMPLETED', 'CANCELLED', 'LOGIN_FAILED')`;
+  return selectDeskOrders(where, where, DASH_MAX_ORDERS);
+}
+
+// Matches what the order search box matches: the shop's order number or the desk's own code.
+function searchDeskOrders(query) {
+  const needle = String(query || '').trim().toLowerCase().replace(/^#/, '').slice(0, 80);
+  if (!needle) return [];
+  const like = sqlString('%' + needle.replace(/[\\%_]/g, (c) => '\\' + c) + '%');
+  return selectDeskOrders(
+    `lower(COALESCE(shop_order_number, '')) LIKE ${like} OR lower(uniqbd_order_utr) LIKE ${like}`,
+    `lower(uniqbd_order_utr) LIKE ${like}`,
+    ORDER_SEARCH_LIMIT,
+  );
 }
 
 function dashQuery(label, fn, fallback) {
@@ -2260,6 +2287,16 @@ const server = http.createServer(async (req, res) => {
     } catch (err) {
       console.error('dashboard failed:', dbError(err));
       return sendJson(res, 500, { ok: false });
+    }
+  }
+
+  if (pathname === '/admin-api/orders' && req.method === 'GET') {
+    if (!readToken(req)) return sendJson(res, 401, { ok: false });
+    try {
+      return sendJson(res, 200, { ok: true, orders: searchDeskOrders(requestUrl.searchParams.get('q')) });
+    } catch (err) {
+      console.error('order search failed:', dbError(err));
+      return sendJson(res, 500, { ok: false, error: 'Search failed' });
     }
   }
 

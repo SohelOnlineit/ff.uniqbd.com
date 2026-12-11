@@ -1238,7 +1238,7 @@
               Recent Orders
             </div>
             <div class="list-tools">
-              <input id="orderSearch" class="order-search" type="search" placeholder="Order number" oninput="renderOrders()" />
+              <input id="orderSearch" class="order-search" type="search" placeholder="Order number" oninput="searchOrders()" />
               <span class="card-sub">Auto & Manual Queue</span>
               <button type="button" class="btn btn-danger btn-sm" onclick="clearPendingOrders()" title="Delete all non-completed orders">
                 <svg class="ico ico-sm" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
@@ -2404,6 +2404,30 @@
     let dashSig = '';
     let dashBusy = false;
     let deskOrders = [];
+    let deskOrderTotal = 0;
+    // The dashboard carries only recent and open orders; older ones come from the server search.
+    let orderHits = { query: '', rows: [] };
+    let orderSearchTimer = null;
+
+    function orderQuery() {
+      return String((document.getElementById('orderSearch') || {}).value || '').trim();
+    }
+
+    function searchOrders() {
+      renderOrders();
+      clearTimeout(orderSearchTimer);
+      const typed = orderQuery();
+      if (!typed) {
+        orderHits = { query: '', rows: [] };
+        return;
+      }
+      orderSearchTimer = setTimeout(async () => {
+        const r = await api('/admin-api/orders?q=' + encodeURIComponent(typed));
+        if (orderQuery() !== typed) return;
+        orderHits = { query: typed, rows: r.ok && Array.isArray(r.orders) ? r.orders : [] };
+        renderOrders();
+      }, 300);
+    }
 
     function orderIdText(order) {
       const shop = String(order.shop_order_number || '').trim();
@@ -2427,16 +2451,27 @@
     function renderOrders() {
       const body = document.getElementById('ordersBody');
       if (!body) return;
-      const query = (document.getElementById('orderSearch') || {}).value || '';
-      const rows = deskOrders.filter((order) => orderMatches(order, query));
-      if (!deskOrders.length) {
+      const query = orderQuery();
+      const local = deskOrders.filter((order) => orderMatches(order, query));
+      const shown = new Set(local.map((order) => Number(order.id)));
+      const older = query && orderHits.query === query
+        ? orderHits.rows.filter((order) => !shown.has(Number(order.id)))
+        : [];
+      const rows = local.concat(older).sort((a, b) => Number(b.id) - Number(a.id));
+      if (!deskOrders.length && !query) {
         body.innerHTML = '<tr><td colspan="8" class="empty-row" style="color:var(--muted);">No orders yet.</td></tr>';
         return;
       }
       if (!rows.length) {
-        body.innerHTML = '<tr><td colspan="8" class="empty-row" style="color:var(--muted);">No order found for this number.</td></tr>';
+        const text = orderHits.query === query ? 'No order found for this number.' : 'Searching…';
+        body.innerHTML = '<tr><td colspan="8" class="empty-row" style="color:var(--muted);">' + text + '</td></tr>';
         return;
       }
+      const hidden = query ? 0 : Math.max(0, deskOrderTotal - deskOrders.length);
+      const moreRow = hidden
+        ? '<tr><td colspan="8" class="empty-row" style="color:var(--muted);">Showing the latest '
+          + deskOrders.length + ' orders. ' + hidden + ' older finished orders are hidden: search an order number to find one.</td></tr>'
+        : '';
       body.innerHTML = rows.map((o) => {
         const noteText = o.receipt_note || o.status_reason || '-';
         const loginFailed = o.status === 'LOGIN_FAILED';
@@ -2487,7 +2522,7 @@
             </td>
           </tr>
         `;
-      }).join('');
+      }).join('') + moreRow;
     }
 
     async function loadDashboard() {
@@ -2576,7 +2611,10 @@
         `).join('');
 
       deskOrders = d.orders || [];
-      renderOrders();
+      deskOrderTotal = Number((d.stats || {}).total_orders) || 0;
+      // A search shows older orders too; ask again so their status follows the change.
+      if (orderQuery()) searchOrders();
+      else renderOrders();
 
       const s = d.security_info || {};
       for (const [id, value] of [['setExtKey', s.extension_key], ['setApiKey', s.api_key]]) {
