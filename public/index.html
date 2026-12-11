@@ -404,6 +404,8 @@
     .prod-chip.on { color: #34d399; border-color: rgba(16,185,129,.45); background: rgba(16,185,129,.1); }
     .prod-chip.off { color: #f87171; border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.1); }
     .prod-desc { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+    .pk-in { width: 100%; min-width: 90px; padding: 6px 8px; font-size: 13px; }
+    .pk-num { max-width: 110px; }
     .prod-edit { border-top: 1px solid rgba(148,163,184,.15); margin-top: 14px; padding-top: 14px; }
     .tone-accounts { --nav-tone: #38bdf8; }
     .tone-settings { --nav-tone: #94a3b8; }
@@ -1240,7 +1242,7 @@
             <div><div class="card-title">Products</div></div>
             <button type="button" class="btn btn-primary btn-sm" onclick="toggleNewProduct()">+ New product</button>
           </div>
-          <p class="prod-desc">Products the shops (uniqbd.com, AmarPin and other API buyers) can import. Each shop sees a product with the packages you priced for it in <a href="/admin">Admin</a>. Package names, costs and on/off are in Settings &gt; Packages.</p>
+          <p class="prod-desc">Products the shops (uniqbd.com, AmarPin and other API buyers) can import. Each shop sees a product with the packages you priced for it in <a href="/admin">Admin</a>. Add, rename, price and turn packages on or off right here.</p>
           <form id="newProductForm" class="hidden" onsubmit="createProduct(event)">
             <div class="grid-2">
               <div class="field"><label>Code * (e.g. PUBG_UC_BD)</label><input type="text" id="npCode" maxlength="40" required /></div>
@@ -1782,15 +1784,29 @@
 
     function productCardHtml(p) {
       const live = p.packages.filter((row) => row.is_active).length;
-      const rows = p.packages.map((row) => '<tr>'
-        + '<td>' + esc(row.name) + '</td>'
-        + '<td><code>' + esc(row.package_code) + '</code></td>'
-        + '<td>' + esc(row.diamonds) + '</td>'
-        + '<td>' + esc(row.unipin_uc_cost) + '</td>'
-        + '<td>' + esc(row.shops_priced) + ' / ' + esc(p.shop_count) + '</td>'
-        + '<td><span class="prod-chip ' + (row.is_active ? 'on' : 'off') + '">' + (row.is_active ? 'On' : 'Off') + '</span></td>'
-        + '</tr>').join('');
       const id = esc(p.code);
+      const amountLabel = p.delivery === 'extension' ? 'Diamonds' : 'Amount';
+      const rows = p.packages.map((row) => {
+        const k = Number(row.id);
+        return '<tr>'
+          + '<td><input type="text" class="pk-in" id="pk_name_' + k + '" maxlength="120" value="' + esc(row.name) + '" /></td>'
+          + '<td><code>' + esc(row.package_code) + '</code></td>'
+          + '<td><input type="number" class="pk-in pk-num" id="pk_amt_' + k + '" min="0" value="' + esc(row.diamonds) + '" /></td>'
+          + '<td><input type="number" class="pk-in pk-num" id="pk_cost_' + k + '" min="0" step="0.01" value="' + esc(row.unipin_uc_cost) + '" /></td>'
+          + '<td>' + esc(row.shops_priced) + ' / ' + esc(p.shop_count) + '</td>'
+          + '<td><label class="prod-chip ' + (row.is_active ? 'on' : 'off') + '"><input type="checkbox" id="pk_on_' + k + '"' + (row.is_active ? ' checked' : '') + ' /> On</label></td>'
+          + '<td style="white-space:nowrap;"><button type="button" class="btn btn-primary btn-sm" onclick="savePackageRow(' + k + ')">Save</button> '
+          + (row.orders ? '' : '<button type="button" class="btn btn-danger btn-sm" onclick="deletePackageRow(' + k + ')">Delete</button>')
+          + '</td></tr>';
+      }).join('');
+      const addRow = '<tr>'
+        + '<td><input type="text" class="pk-in" id="pkn_name_' + id + '" maxlength="120" placeholder="New package name" /></td>'
+        + '<td><input type="text" class="pk-in" id="pkn_code_' + id + '" maxlength="40" placeholder="Auto" /></td>'
+        + '<td><input type="number" class="pk-in pk-num" id="pkn_amt_' + id + '" min="0" placeholder="0" /></td>'
+        + '<td><input type="number" class="pk-in pk-num" id="pkn_cost_' + id + '" min="0" step="0.01" placeholder="0" /></td>'
+        + '<td colspan="2"></td>'
+        + '<td><button type="button" class="btn btn-primary btn-sm" onclick="addPackageRow(\'' + id + '\')">+ Add</button></td>'
+        + '</tr>';
       return '<div class="card prod-card">'
         + '<div class="card-head"><div><div class="card-title">' + esc(p.name) + '</div></div>'
         + '<button type="button" class="btn btn-secondary btn-sm" onclick="toggleProductEdit(\'' + id + '\')">Edit</button></div>'
@@ -1798,13 +1814,14 @@
         + '<span class="prod-chip ' + (p.is_active ? 'on' : 'off') + '">' + (p.is_active ? 'Shops can import' : 'Hidden from shops') + '</span>'
         + '<span class="prod-chip">' + esc(p.game) + '</span>'
         + '<span class="prod-chip">Region ' + esc(p.region) + '</span>'
+        + '<span class="prod-chip">' + (p.delivery === 'extension' ? 'Delivered by extension' : 'Delivered by hand') + '</span>'
         + '<span class="prod-chip">' + live + ' / ' + p.packages.length + ' packages on</span>'
         + '<span class="prod-chip"><code>' + id + '</code></span>'
         + '</div>'
         + (p.description ? '<p class="prod-desc">' + esc(p.description) + '</p>' : '')
-        + (p.packages.length
-          ? '<div class="table-wrap"><table><thead><tr><th>Package</th><th>Code</th><th>Diamonds</th><th>UC cost</th><th>Shops priced</th><th>Status</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-          : '<p class="prod-desc">No packages in this product yet.</p>')
+        + '<div class="table-wrap"><table><thead><tr><th>Package</th><th>Code</th><th>' + amountLabel + '</th><th>Cost</th><th>Shops priced</th><th>Status</th><th></th></tr></thead><tbody>'
+        + rows + addRow + '</tbody></table></div>'
+        + (p.delivery === 'manual' ? '<p class="prod-desc" style="margin-top:10px;">Orders for this product wait in Orders; deliver them and press Complete. Set each shop&#39;s price in <a href="/admin">Admin</a>.</p>' : '')
         + '<form id="pe_' + id + '" class="prod-edit hidden" onsubmit="saveProductEdit(event, \'' + id + '\')">'
         + '<div class="grid-2">'
         + '<div class="field"><label>Name</label><input type="text" id="pe_name_' + id + '" maxlength="120" value="' + esc(p.name) + '" required /></div>'
@@ -1817,6 +1834,38 @@
         + '<button type="submit" class="btn btn-primary btn-sm">Save product</button>'
         + '</form>'
         + '</div>';
+    }
+
+    function packageBody(prefix, key) {
+      const el = (part) => document.getElementById(prefix + part + '_' + key);
+      return {
+        name: el('name').value,
+        diamonds: el('amt').value,
+        unipin_uc_cost: el('cost').value,
+        is_active: el('on') ? (el('on').checked ? 1 : 0) : 1,
+      };
+    }
+
+    async function savePackageRow(id) {
+      const r = await api('/super-api/packages/' + id, { method: 'PUT', body: JSON.stringify(packageBody('pk_', id)) });
+      showToast(r.ok ? 'Package saved.' : (r.error || 'Save failed.'));
+      if (r.ok) loadProducts();
+    }
+
+    async function deletePackageRow(id) {
+      if (!confirm('Delete this package? Shop prices for it are removed too.')) return;
+      const r = await api('/super-api/packages/' + id, { method: 'DELETE' });
+      showToast(r.ok ? 'Package deleted.' : (r.error || 'Delete failed.'));
+      if (r.ok) loadProducts();
+    }
+
+    async function addPackageRow(code) {
+      const body = packageBody('pkn_', code);
+      body.package_code = document.getElementById('pkn_code_' + code).value;
+      if (!body.name.trim()) { showToast('Write the package name first.'); return; }
+      const r = await api('/super-api/products/' + encodeURIComponent(code) + '/packages', { method: 'POST', body: JSON.stringify(body) });
+      showToast(r.ok ? 'Package added: ' + r.package_code : (r.error || 'Could not add the package.'));
+      if (r.ok) loadProducts();
     }
 
     function toggleNewProduct() {

@@ -804,11 +804,14 @@ function resellerAuth(req) {
 }
 
 function matchPackage(input) {
-  const packages = pgJson(`SELECT package_code, name, diamonds, is_active, unipin_uc_cost FROM ff_packages
+  const all = pgJson(`SELECT package_code, name, diamonds, is_active, unipin_uc_cost,
+      COALESCE(product_code, '${supplier.FREE_FIRE_PRODUCT}') AS product_code FROM ff_packages
     WHERE COALESCE(region, 'BD') = 'BD' ORDER BY id`);
+  // Name and diamond guesses are for Free Fire only; other products are ordered by package_code.
+  const packages = all.filter((row) => row.product_code === supplier.FREE_FIRE_PRODUCT);
   const code = String(input.package_code || '').trim().toUpperCase();
   const label = String(input.package_name || input.name || '').trim().toLowerCase();
-  let found = code ? packages.find((row) => String(row.package_code).toUpperCase() === code) : null;
+  let found = code ? all.find((row) => String(row.package_code).toUpperCase() === code) : null;
   if (!found && /weekly/.test(label)) found = packages.find((row) => row.package_code === 'FF_WEEKLY');
   if (!found && /monthly/.test(label)) found = packages.find((row) => row.package_code === 'FF_MONTHLY');
   if (!found) {
@@ -965,15 +968,21 @@ function stopResellerOrder(reseller, body) {
 function placeResellerOrder(reseller, body, ip) {
   const orderId = String(body.order_id || '').trim().slice(0, 80);
   const shopOrderNumber = readShopOrderNumber(body);
-  const playerUid = String(body.player_uid || '').trim();
+  const playerUid = String(body.player_uid || '').trim().slice(0, 120);
   const quantity = Math.min(20, Math.max(1, Math.round(Number(body.quantity) || 1)));
-  if (!orderId || !/^\d{5,20}$/.test(playerUid)) {
-    return { status: 400, body: { ok: false, error: 'order_id and a numeric player UID are required' } };
-  }
+  if (!orderId) return { status: 400, body: { ok: false, error: 'order_id is required' } };
   const regionProblem = supplier.regionError(body);
   if (regionProblem) return regionProblem;
   const pack = matchPackage(body);
-  if (!pack) return { status: 400, body: { ok: false, code: 'PACKAGE_NOT_FOUND', error: 'Unknown Free Fire package' } };
+  if (!pack) return { status: 400, body: { ok: false, code: 'PACKAGE_NOT_FOUND', error: 'Unknown package' } };
+  // Free Fire needs a numeric player UID; a product delivered by hand takes any customer detail.
+  const manual = pack.product_code !== supplier.FREE_FIRE_PRODUCT;
+  if (manual ? playerUid.length < 2 : !/^\d{5,20}$/.test(playerUid)) {
+    return {
+      status: 400,
+      body: { ok: false, error: manual ? 'player_uid (the customer detail) is required' : 'order_id and a numeric player UID are required' },
+    };
+  }
   const price = supplier.quote(reseller, pack);
   if (!price.ok) return { status: price.status, body: price.body };
   const unitPrice = price.unitPrice;
@@ -1156,6 +1165,10 @@ function stopOverTriedOrders() {
   if (rows.length) supplier.refundClosedOrders();
 }
 
+// Orders the Chrome extension may take: Free Fire packages only. Other products are delivered by staff.
+const EXTENSION_PACKAGES = `package_code NOT IN (SELECT package_code FROM ff_packages
+  WHERE COALESCE(product_code, 'FREE_FIRE_BD') <> 'FREE_FIRE_BD')`;
+
 function claimNextTask() {
   cancelStuckProcessingOrders();
   stopOverTriedOrders();
@@ -1164,6 +1177,7 @@ function claimNextTask() {
     orders = pgJson(`SELECT id, uniqbd_order_utr, shop_order_number, player_uid, package_code, package_name, account_id
       FROM fulfillment_orders
       WHERE status = 'QUEUED_EXT' AND COALESCE(delivery_attempts, 0) < ${DELIVERY_TRY_LIMIT}
+        AND ${EXTENSION_PACKAGES}
       ORDER BY retry_at DESC NULLS LAST, id
       LIMIT 20`);
   } catch (err) {
@@ -1171,7 +1185,7 @@ function claimNextTask() {
     try {
       orders = pgJson(`SELECT id, uniqbd_order_utr, player_uid, package_code, package_name, account_id
         FROM fulfillment_orders
-        WHERE status = 'QUEUED_EXT'
+        WHERE status = 'QUEUED_EXT' AND ${EXTENSION_PACKAGES}
         ORDER BY id
         LIMIT 20`);
     } catch (err2) {
@@ -1290,7 +1304,7 @@ function requeueOrder(id) {
   } catch (err) {
     console.error('retry token:', dbError(err));
   }
-  const ready = packageReady(row.package_code);
+  const ready = supplier.packageDelivery(row.package_code) === 'manual' || packageReady(row.package_code);
   const reason = ready ? '' : 'No token or account is ready for this package.';
   const queued = `status = 'QUEUED_EXT', method_used = 'retry', account_id = NULL, voucher_ids = NULL,
         status_reason = ${sqlString(reason)}, receipt_note = ''`;

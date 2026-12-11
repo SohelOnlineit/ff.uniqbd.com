@@ -806,7 +806,12 @@ module.exports = function makeSupplier(h) {
           game: product.game,
           region: product.region,
           description: product.description || '',
-          customer_inputs: [{ label: product.player_field || 'Player UID', required: true, digits_only: true }],
+          delivery: deliveryOf(product.code),
+          customer_inputs: [{
+            label: product.player_field || 'Player UID',
+            required: true,
+            digits_only: deliveryOf(product.code) === 'extension',
+          }],
           packages: open
             .filter((row) => row.product_code === product.code)
             .map((row) => ({
@@ -831,7 +836,8 @@ module.exports = function makeSupplier(h) {
     const packages = pgJson(`SELECT p.id, p.package_code, p.name, p.diamonds, p.unipin_uc_cost, p.is_active,
         COALESCE(p.region, '${REGION}') AS region, COALESCE(p.product_code, '${FREE_FIRE_PRODUCT}') AS product_code,
         (SELECT COUNT(DISTINCT rp.reseller_id) FROM reseller_prices rp
-          WHERE rp.package_code = p.package_code AND rp.price_bdt > 0 AND COALESCE(rp.is_active, 1) = 1) AS shops_priced
+          WHERE rp.package_code = p.package_code AND rp.price_bdt > 0 AND COALESCE(rp.is_active, 1) = 1) AS shops_priced,
+        (SELECT COUNT(*) FROM fulfillment_orders fo WHERE fo.package_code = p.package_code) AS orders
       FROM ff_packages p ORDER BY p.id`);
     const shops = pgOne('SELECT COUNT(*) AS n FROM resellers') || {};
     return products.map((product) => ({
@@ -843,6 +849,7 @@ module.exports = function makeSupplier(h) {
       player_field: product.player_field || 'Player UID',
       sort_order: num(product.sort_order),
       is_active: on(product.is_active) ? 1 : 0,
+      delivery: deliveryOf(product.code),
       created_at: product.created_at,
       shop_count: num(shops.n),
       packages: packages
@@ -856,11 +863,74 @@ module.exports = function makeSupplier(h) {
           unipin_uc_cost: num(row.unipin_uc_cost),
           is_active: on(row.is_active) ? 1 : 0,
           shops_priced: num(row.shops_priced),
+          orders: num(row.orders),
         })),
     }));
   }
 
-  // Creates a product (code is null) or changes one. Packages are edited in Settings.
+  // Free Fire is delivered by the Chrome extension. Every other product waits for staff to deliver it by hand.
+  function deliveryOf(productCode) {
+    return productCode === FREE_FIRE_PRODUCT ? 'extension' : 'manual';
+  }
+
+  // The delivery of one package code, from the product it belongs to.
+  function packageDelivery(packageCode) {
+    const row = pgOne(`SELECT COALESCE(product_code, '${FREE_FIRE_PRODUCT}') AS product_code FROM ff_packages
+      WHERE package_code = ${sqlString(packageCode || '')} LIMIT 1`);
+    return deliveryOf(row ? row.product_code : FREE_FIRE_PRODUCT);
+  }
+
+  // Adds a package to a product (id is null) or changes one.
+  function savePackage(productCode, id, body) {
+    const text = (value, max) => String(value == null ? '' : value).trim().slice(0, max);
+    const name = text(body.name, 120);
+    const amount = Math.max(0, Math.min(10000000, Math.round(Number(body.diamonds) || 0)));
+    const cost = Math.max(0, Math.min(10000000, Math.round((Number(body.unipin_uc_cost) || 0) * 100) / 100));
+    const active = body.is_active === false || Number(body.is_active) === 0 ? 0 : 1;
+    if (!name) return { status: 400, body: { ok: false, error: 'Package name is required.' } };
+    if (id) {
+      if (!pgOne(`SELECT id FROM ff_packages WHERE id = ${Number(id)} LIMIT 1`)) {
+        return { status: 404, body: { ok: false, error: 'Package not found.' } };
+      }
+      pg(`UPDATE ff_packages SET name = ${sqlString(name)}, diamonds = ${amount}, unipin_uc_cost = ${cost},
+        is_active = ${active} WHERE id = ${Number(id)}`);
+      return { status: 200, body: { ok: true, id: Number(id) } };
+    }
+    if (!pgOne(`SELECT code FROM desk_products WHERE code = ${sqlString(productCode)}`)) {
+      return { status: 404, body: { ok: false, error: 'Product not found.' } };
+    }
+    const clean = (value) => String(value).toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+    let code = clean(text(body.package_code, 40));
+    const taken = (value) => Boolean(pgOne(`SELECT id FROM ff_packages WHERE package_code = ${sqlString(value)} LIMIT 1`));
+    if (!code) {
+      const base = clean(productCode + '_' + name).slice(0, 34);
+      code = base;
+      for (let i = 2; taken(code) && i < 500; i += 1) code = base + '_' + i;
+    }
+    if (!/^[A-Z0-9_]{2,40}$/.test(code)) {
+      return { status: 400, body: { ok: false, error: 'Package code: 2-40 letters, numbers or _.' } };
+    }
+    if (taken(code)) return { status: 409, body: { ok: false, error: 'That package code is already used.' } };
+    pg(`INSERT INTO ff_packages (package_code, name, diamonds, unipin_uc_cost, is_active, region, product_code)
+      VALUES (${sqlString(code)}, ${sqlString(name)}, ${amount}, ${cost}, ${active}, '${REGION}', ${sqlString(productCode)})`);
+    const made = pgOne(`SELECT id FROM ff_packages WHERE package_code = ${sqlString(code)} LIMIT 1`);
+    return { status: 200, body: { ok: true, id: num(made && made.id), package_code: code } };
+  }
+
+  // A package with orders is kept for their history: turn it off instead.
+  function deletePackage(id) {
+    const row = pgOne(`SELECT package_code FROM ff_packages WHERE id = ${Number(id)} LIMIT 1`);
+    if (!row) return { status: 404, body: { ok: false, error: 'Package not found.' } };
+    const used = pgOne(`SELECT COUNT(*) AS n FROM fulfillment_orders WHERE package_code = ${sqlString(row.package_code)}`) || {};
+    if (num(used.n) > 0) {
+      return { status: 400, body: { ok: false, error: 'This package has orders. Turn it off instead of deleting it.' } };
+    }
+    pg(`DELETE FROM reseller_prices WHERE package_code = ${sqlString(row.package_code)}`);
+    pg(`DELETE FROM ff_packages WHERE id = ${Number(id)}`);
+    return { status: 200, body: { ok: true } };
+  }
+
+  // Creates a product (code is null) or changes one.
   function saveProduct(code, body) {
     const text = (value, max) => String(value == null ? '' : value).trim().slice(0, max);
     const name = text(body.name, 120);
@@ -1016,6 +1086,20 @@ module.exports = function makeSupplier(h) {
         reply(saveProduct(null, await json()));
         return true;
       }
+      const productPackages = pathname.match(/^\/super-api\/products\/([A-Z0-9_]{2,40})\/packages$/);
+      if (productPackages && req.method === 'POST') {
+        reply(savePackage(productPackages[1], null, await json()));
+        return true;
+      }
+      const packageMatch = pathname.match(/^\/super-api\/packages\/(\d+)$/);
+      if (packageMatch && req.method === 'PUT') {
+        reply(savePackage(null, Number(packageMatch[1]), await json()));
+        return true;
+      }
+      if (packageMatch && req.method === 'DELETE') {
+        reply(deletePackage(Number(packageMatch[1])));
+        return true;
+      }
       const productMatch = pathname.match(/^\/super-api\/products\/([A-Z0-9_]{2,40})$/);
       if (productMatch && req.method === 'PUT') {
         reply(saveProduct(productMatch[1], await json()));
@@ -1041,6 +1125,8 @@ module.exports = function makeSupplier(h) {
   }
 
   return {
+    packageDelivery,
+    FREE_FIRE_PRODUCT,
     REGION,
     ensureSchema,
     homeShopId,
