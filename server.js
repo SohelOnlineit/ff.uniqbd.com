@@ -653,6 +653,15 @@ function ensureDeskColumns() {
     'ALTER TABLE fulfillment_orders ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMP',
     'ALTER TABLE fulfillment_orders ADD COLUMN IF NOT EXISTS retry_at TIMESTAMP',
     'ALTER TABLE unipin_vouchers ADD COLUMN IF NOT EXISTS token_hash TEXT',
+    // Token book: the game (product) a token is for, and the order it went out with.
+    // spent_at is set once that order completes; a spent token never goes back to stock.
+    'ALTER TABLE unipin_vouchers ADD COLUMN IF NOT EXISTS product_code TEXT',
+    'ALTER TABLE unipin_vouchers ADD COLUMN IF NOT EXISTS spent_at TIMESTAMP',
+    'ALTER TABLE unipin_vouchers ADD COLUMN IF NOT EXISTS used_order_number TEXT',
+    'ALTER TABLE unipin_vouchers ADD COLUMN IF NOT EXISTS used_player_uid TEXT',
+    'ALTER TABLE unipin_vouchers ADD COLUMN IF NOT EXISTS used_by TEXT',
+    'CREATE INDEX IF NOT EXISTS unipin_vouchers_stock_idx ON unipin_vouchers (package_code, status)',
+    'CREATE INDEX IF NOT EXISTS unipin_vouchers_order_idx ON unipin_vouchers (used_order_utr)',
     'ALTER TABLE unipin_loaded_accounts ADD COLUMN IF NOT EXISTS security_pin_encrypted TEXT',
     'ALTER TABLE unipin_loaded_accounts ADD COLUMN IF NOT EXISTS masked_email TEXT',
     'ALTER TABLE unipin_loaded_accounts ADD COLUMN IF NOT EXISTS low_balance_threshold DOUBLE PRECISION DEFAULT 0',
@@ -860,7 +869,7 @@ function applyShopOrderCode(row, shopOrderNumber, resellerOrderId) {
   if (!row || !row.id || !shop || !current.startsWith('UQ-') || row.status === 'IN_PROGRESS_EXT') return current;
   const next = assignVisibleCode(shop, owner);
   if (!next || next === current) return current;
-  pg(`UPDATE unipin_vouchers SET used_order_utr = ${sqlString(next)} WHERE used_order_utr = ${sqlString(current)}`);
+  renameTokenOrder(current, next);
   pg(`UPDATE fulfillment_orders SET uniqbd_order_utr = ${sqlString(next)} WHERE id = ${Number(row.id)} AND uniqbd_order_utr = ${sqlString(current)}`);
   row.uniqbd_order_utr = next;
   return next;
@@ -893,7 +902,7 @@ function shortenStoredOrderIds() {
   for (const row of rows) {
     const next = shortOrderUtr(row.reseller_order_id || row.uniqbd_order_utr);
     if (!next || next === row.uniqbd_order_utr) continue;
-    pg(`UPDATE unipin_vouchers SET used_order_utr = ${sqlString(next)} WHERE used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
+    renameTokenOrder(row.uniqbd_order_utr, next);
     pg(`UPDATE fulfillment_orders SET uniqbd_order_utr = ${sqlString(next)} WHERE id = ${Number(row.id)} AND uniqbd_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
   }
 }
@@ -951,8 +960,7 @@ function stopResellerOrder(reseller, body) {
   rows.forEach((row) => {
     if (row.status === 'COMPLETED' || row.status === 'CANCELLED') return;
     try {
-      pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
-        WHERE used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
+      returnHeldTokens(`used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
     } catch (err) {
       console.error('stop order voucher:', dbError(err));
     }
@@ -1132,6 +1140,68 @@ function cipherIsCurrent(column) {
   return `substring(${column} from 1 for 10) = 'aes256gcm$'`;
 }
 
+// ---------- token book ----------
+// Each token belongs to one package and so to one game (product_code): Free Fire and PUBG tokens are
+// separate stock. A token taken for an order is held for it (status 'used', spent_at empty), and a cancel,
+// retry or delete puts it back. Once that order completes the token is spent: spent_at is set, the order
+// number and player ID it went out with are kept, and it never goes back to stock.
+
+const TOKEN_TO_STOCK = `status = 'available', used_order_utr = NULL, used_at = NULL,
+  used_order_number = NULL, used_player_uid = NULL, used_by = NULL`;
+
+function returnHeldTokens(whereSql) {
+  pg(`UPDATE unipin_vouchers SET ${TOKEN_TO_STOCK} WHERE (${whereSql}) AND spent_at IS NULL`);
+}
+
+function holdTokenSets(order, by) {
+  const utr = String(order.uniqbd_order_utr || '');
+  const number = String(order.shop_order_number || '').trim() || utr;
+  return `status = 'used', used_order_utr = ${sqlString(utr)}, used_at = CURRENT_TIMESTAMP,
+    used_order_number = ${sqlString(number)}, used_player_uid = ${sqlString(String(order.player_uid || ''))},
+    used_by = ${sqlString(String(by || ''))}`;
+}
+
+function renameTokenOrder(from, to) {
+  try {
+    pg(`UPDATE unipin_vouchers
+      SET used_order_utr = ${sqlString(to)},
+          used_order_number = CASE WHEN used_order_number = ${sqlString(from)} THEN ${sqlString(to)} ELSE used_order_number END
+      WHERE used_order_utr = ${sqlString(from)}`);
+  } catch (err) {
+    console.error('token order code:', dbError(err));
+    pg(`UPDATE unipin_vouchers SET used_order_utr = ${sqlString(to)} WHERE used_order_utr = ${sqlString(from)}`);
+  }
+}
+
+// Spends the tokens of completed orders that match orderWhere (on fulfillment_orders o).
+function spendTokens(orderWhere) {
+  pg(`UPDATE unipin_vouchers v
+    SET status = 'used',
+        used_order_utr = o.uniqbd_order_utr,
+        used_at = COALESCE(v.used_at, o.completed_at, CURRENT_TIMESTAMP),
+        spent_at = COALESCE(o.completed_at, CURRENT_TIMESTAMP),
+        used_order_number = COALESCE(NULLIF(o.shop_order_number, ''), o.uniqbd_order_utr),
+        used_player_uid = o.player_uid,
+        used_by = COALESCE(NULLIF(v.used_by, ''), CASE WHEN o.method_used = 'manual_token' THEN 'staff' ELSE 'extension' END)
+    FROM fulfillment_orders o
+    WHERE o.status = 'COMPLETED' AND (${orderWhere})
+      AND v.spent_at IS NULL
+      AND (v.used_order_utr = o.uniqbd_order_utr
+        OR (COALESCE(o.voucher_ids, '') <> ''
+          AND v.id::text = ANY (string_to_array(replace(o.voucher_ids, ' ', ''), ','))
+          AND (lower(COALESCE(v.status, '')) <> 'used' OR COALESCE(v.used_order_utr, '') = '')))`);
+}
+
+// Runs at start: gives old tokens their game and marks the tokens of completed orders as spent.
+function fillTokenBook() {
+  const ff = sqlString(supplier.FREE_FIRE_PRODUCT);
+  pg(`UPDATE unipin_vouchers v SET product_code = COALESCE(NULLIF(p.product_code, ''), ${ff})
+    FROM ff_packages p WHERE p.package_code = v.package_code AND COALESCE(v.product_code, '') = ''`);
+  // Tokens saved before there were other games, for a package since removed, were Free Fire tokens.
+  pg(`UPDATE unipin_vouchers SET product_code = ${ff} WHERE COALESCE(product_code, '') = ''`);
+  keepSpentTokens();
+}
+
 function markOrderInProgress(orderId, sets) {
   const moving = `status = 'IN_PROGRESS_EXT', claimed_at = CURRENT_TIMESTAMP, ${sets}`;
   try {
@@ -1214,7 +1284,12 @@ function claimQueuedOrder(order) {
     const plain = decryptSecret(voucher.code_encrypted);
     const parts = splitVoucher(plain);
     if (plain && parts.serial && parts.pin) {
-      pg(`UPDATE unipin_vouchers SET status = 'used', used_order_utr = ${sqlString(order.uniqbd_order_utr)}, used_at = CURRENT_TIMESTAMP WHERE id = ${Number(voucher.id)}`);
+      try {
+        pg(`UPDATE unipin_vouchers SET ${holdTokenSets(order, 'extension')} WHERE id = ${Number(voucher.id)}`);
+      } catch (err) {
+        console.error('hold token:', dbError(err));
+        pg(`UPDATE unipin_vouchers SET status = 'used', used_order_utr = ${sqlString(order.uniqbd_order_utr)}, used_at = CURRENT_TIMESTAMP WHERE id = ${Number(voucher.id)}`);
+      }
       markOrderInProgress(order.id, `method_used = 'unipin_voucher', voucher_ids = ${sqlString(String(voucher.id))}`);
       notifyOrderStatus(order, 'IN_PROGRESS_EXT', '');
       const channel = voucherChannel(parts.serial);
@@ -1300,8 +1375,7 @@ function requeueOrder(id) {
   const pay = supplier.chargeAgain(row.id);
   if (!pay.ok) return { status: 400, body: { ok: false, error: pay.error } };
   try {
-    pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
-      WHERE used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
+    returnHeldTokens(`used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
   } catch (err) {
     console.error('retry token:', dbError(err));
   }
@@ -1330,8 +1404,9 @@ function requeueOrder(id) {
   return { status: 200, body: { ok: true, message } };
 }
 
-function orderActionResult(id, action, body) {
+function orderActionResult(id, action, body, staff) {
   if (action === 'retry') return requeueOrder(id);
+  if (action === 'take-token') return takeTokensForOrder(id, staff);
   if (action === 'toggle-pause') {
     const row = pgOne(`SELECT id, uniqbd_order_utr, shop_order_number, player_uid, package_name, status FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
     if (!row) return { status: 404, body: { ok: false, error: 'Order not found' } };
@@ -1348,13 +1423,67 @@ function orderActionResult(id, action, body) {
     const row = pgOne(`SELECT uniqbd_order_utr, status FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
     if (!row) return { status: 404, body: { ok: false, error: 'Order not found' } };
     if (row.status !== 'COMPLETED') supplier.refundOrder(id, 'Order deleted');
-    pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
-      WHERE used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
+    // A completed order's tokens stay used, with this order's number, after the order is deleted.
+    if (row.status === 'COMPLETED') markSpentVoucher(row.uniqbd_order_utr);
+    returnHeldTokens(`used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
     rememberDismissedOrders(`id = ${id}`);
     pg(`DELETE FROM fulfillment_orders WHERE id = ${id}`);
     return { status: 200, body: { ok: true } };
   }
   return completeOrderById(id, String(body.receipt_note || 'Delivered manually'));
+}
+
+// Staff deliver PUBG, and every other product the extension does not, by hand. This gives a waiting order
+// its tokens from its own package's stock, holds them for it and shows them; asking again shows the same
+// ones. Complete marks them used for this order. Retry, Delete or a cancel puts them back in stock.
+const MANUAL_TOKEN_LIMIT = 20;
+
+function takeTokensForOrder(id, staff) {
+  const order = orderForAdmin(id);
+  if (!order) return { status: 404, body: { ok: false, error: 'Order not found' } };
+  if (supplier.packageDelivery(order.package_code) !== 'manual') {
+    return { status: 400, body: { ok: false, error: 'Free Fire tokens are used by the extension, not by hand.' } };
+  }
+  const utr = sqlString(order.uniqbd_order_utr);
+  const pkg = sqlString(order.package_code);
+  const heldTokens = () => pgJson(`SELECT id, code_encrypted, masked_code FROM unipin_vouchers
+    WHERE used_order_utr = ${utr} AND lower(status) <> 'available' ORDER BY id`);
+  let held = heldTokens();
+  if (order.status === 'CANCELLED' || order.status === 'LOGIN_FAILED') {
+    return { status: 400, body: { ok: false, error: 'This order is cancelled. Press Retry first.' } };
+  }
+  if (order.status === 'COMPLETED' && !held.length) {
+    return { status: 400, body: { ok: false, error: 'This order was completed without a token.' } };
+  }
+  const need = Math.max(1, Math.min(MANUAL_TOKEN_LIMIT, Number(order.quantity) || 1));
+  if (order.status !== 'COMPLETED' && held.length < need) {
+    const missing = need - held.length;
+    const free = `package_code = ${pkg} AND lower(status) = 'available' AND spent_at IS NULL AND ${cipherIsCurrent('code_encrypted')}`;
+    const stock = num((pgOne(`SELECT COUNT(*) AS n FROM unipin_vouchers WHERE ${free}`) || {}).n);
+    if (stock < missing) {
+      const left = stock === 0 ? 'none are left' : 'only ' + stock + ' left';
+      return {
+        status: 400,
+        body: { ok: false, error: `No ${order.package_name} token for this order: it needs ${missing}, ${left}. Add tokens in Tokens.` },
+      };
+    }
+    pg(`UPDATE unipin_vouchers SET ${holdTokenSets(order, staff || 'staff')}
+      WHERE id IN (SELECT id FROM unipin_vouchers WHERE ${free} ORDER BY id LIMIT ${missing})`);
+    held = heldTokens();
+    pg(`UPDATE fulfillment_orders SET method_used = 'manual_token', voucher_ids = ${sqlString(held.map((row) => row.id).join(','))}
+      WHERE id = ${Number(order.id)} AND status <> 'COMPLETED'`);
+  }
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      order_number: String(order.shop_order_number || '').trim() || order.uniqbd_order_utr,
+      package_name: order.package_name,
+      player_uid: order.player_uid,
+      completed: order.status === 'COMPLETED',
+      tokens: held.map((row) => ({ id: Number(row.id), masked_code: row.masked_code, code: decryptSecret(row.code_encrypted) || '' })),
+    },
+  };
 }
 
 function orderForAdmin(id) {
@@ -1411,8 +1540,7 @@ function cancelUndeliveredOrder(order, reason, receipt, nextStatus) {
       WHERE uniqbd_order_utr = ${utr} AND status <> 'COMPLETED'`);
   }
   try {
-    pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
-      WHERE used_order_utr = ${utr}`);
+    returnHeldTokens(`used_order_utr = ${utr}`);
   } catch (err) {
     console.error('return token:', dbError(err));
   }
@@ -1446,13 +1574,10 @@ function cancelStuckProcessingOrders() {
   restoreUnusedTokens();
 }
 
-function markSpentVoucher(utr, voucherIds) {
-  const ids = String(voucherIds || '').split(',').map((part) => Number(String(part).trim())).filter((id) => id > 0);
-  const extra = ids.length ? ` OR id IN (${ids.join(',')})` : '';
+// The order is already marked COMPLETED: its tokens become spent and keep its number.
+function markSpentVoucher(utr) {
   try {
-    pg(`UPDATE unipin_vouchers
-      SET status = 'used', used_order_utr = ${sqlString(utr)}, used_at = COALESCE(used_at, CURRENT_TIMESTAMP)
-      WHERE used_order_utr = ${sqlString(utr)}${extra}`);
+    spendTokens(`o.uniqbd_order_utr = ${sqlString(utr)}`);
   } catch (err) {
     console.error('mark token used:', dbError(err));
   }
@@ -1460,34 +1585,28 @@ function markSpentVoucher(utr, voucherIds) {
 
 function keepSpentTokens() {
   try {
-    pg(`UPDATE unipin_vouchers v
-      SET status = 'used',
-          used_order_utr = o.uniqbd_order_utr,
-          used_at = COALESCE(v.used_at, o.completed_at, CURRENT_TIMESTAMP)
-      FROM fulfillment_orders o
-      WHERE o.status = 'COMPLETED'
-        AND o.method_used = 'unipin_voucher'
-        AND COALESCE(o.voucher_ids, '') <> ''
-        AND v.id::text = ANY (string_to_array(replace(o.voucher_ids, ' ', ''), ','))
-        AND (lower(COALESCE(v.status, '')) <> 'used' OR COALESCE(v.used_order_utr, '') = '')`);
+    spendTokens(`o.method_used IN ('unipin_voucher', 'manual_token')`);
   } catch (err) {
     console.error('keep spent tokens:', dbError(err));
   }
 }
 
+// Orders that still hold their tokens. A hand-delivered order waits as QUEUED_EXT while staff work on it.
+const TOKEN_HOLDING_ORDERS = `(status IN ('COMPLETED', 'IN_PROGRESS_EXT', 'PROCESSING', 'PAUSED')
+          OR (status = 'QUEUED_EXT' AND method_used = 'manual_token'))`;
+
 function restoreUnusedTokens() {
   keepSpentTokens();
   const stillHeld = `SELECT uniqbd_order_utr FROM fulfillment_orders
-        WHERE status IN ('COMPLETED', 'IN_PROGRESS_EXT', 'PROCESSING', 'PAUSED')
+        WHERE ${TOKEN_HOLDING_ORDERS}
           AND uniqbd_order_utr IS NOT NULL`;
   const heldIds = `SELECT CAST(trim(token_id) AS INTEGER)
         FROM fulfillment_orders,
              LATERAL regexp_split_to_table(COALESCE(voucher_ids, ''), ',') AS token_id
-        WHERE status IN ('COMPLETED', 'IN_PROGRESS_EXT', 'PROCESSING', 'PAUSED')
+        WHERE ${TOKEN_HOLDING_ORDERS}
           AND trim(token_id) ~ '^[0-9]+$'`;
   try {
-    pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
-      WHERE lower(status) <> 'available'
+    returnHeldTokens(`lower(status) <> 'available'
         AND COALESCE(used_order_utr, '') <> ''
         AND used_order_utr NOT IN (${stillHeld})
         AND id NOT IN (${heldIds})`);
@@ -1527,7 +1646,7 @@ function completeOrder(order, reason, receipt) {
   pg(`UPDATE fulfillment_orders
     SET status = 'COMPLETED', status_reason = ${sqlString(reason)}, receipt_note = ${sqlString(receipt)}, completed_at = CURRENT_TIMESTAMP
     WHERE uniqbd_order_utr = ${sqlString(utr)}`);
-  markSpentVoucher(utr, order.voucher_ids);
+  markSpentVoucher(utr);
   if (order.status !== 'COMPLETED') notifyOrderStatus(order, 'COMPLETED', reason);
   if (order.account_id) {
     const pack = pgOne(`SELECT unipin_uc_cost FROM ff_packages WHERE package_code = ${sqlString(order.package_code)} LIMIT 1`) || {};
@@ -1575,8 +1694,9 @@ function saveVoucherBatch(body) {
       continue;
     }
     try {
-      pg(`INSERT INTO unipin_vouchers (package_code, code_hash, token_hash, code_encrypted, masked_code, status)
-        VALUES (${sqlString(pack.package_code)}, ${sqlString(hash)}, ${sqlString(tokenHash)}, ${sqlString(encryptSecret(line))}, ${sqlString(maskCode(line))}, 'available')`);
+      pg(`INSERT INTO unipin_vouchers (package_code, product_code, code_hash, token_hash, code_encrypted, masked_code, status)
+        VALUES (${sqlString(pack.package_code)}, ${sqlString(pack.product_code)}, ${sqlString(hash)}, ${sqlString(tokenHash)},
+          ${sqlString(encryptSecret(line))}, ${sqlString(maskCode(line))}, 'available')`);
     } catch (err) {
       console.error('token save:', dbError(err));
       pg(`INSERT INTO unipin_vouchers (package_code, code_hash, code_encrypted, masked_code, status)
@@ -1801,10 +1921,19 @@ function dashboard() {
   const packages = dashQuery('packages', () => pgJson(`
     SELECT p.id, p.package_code, p.uniqbd_service_id, p.name, p.diamonds,
            p.unipin_uc_cost, p.low_stock_threshold, p.is_active,
+           COALESCE(NULLIF(p.product_code, ''), ${sqlString(supplier.FREE_FIRE_PRODUCT)}) AS product_code,
+           (SELECT d.name FROM desk_products d
+             WHERE d.code = COALESCE(NULLIF(p.product_code, ''), ${sqlString(supplier.FREE_FIRE_PRODUCT)})) AS product_name,
+           (SELECT d.game FROM desk_products d
+             WHERE d.code = COALESCE(NULLIF(p.product_code, ''), ${sqlString(supplier.FREE_FIRE_PRODUCT)})) AS product_game,
+           (SELECT d.sort_order FROM desk_products d
+             WHERE d.code = COALESCE(NULLIF(p.product_code, ''), ${sqlString(supplier.FREE_FIRE_PRODUCT)})) AS product_sort,
            (SELECT COUNT(*) FROM unipin_vouchers v
              WHERE v.package_code = p.package_code AND lower(v.status) = 'available') AS available_tokens,
            (SELECT COUNT(*) FROM unipin_vouchers v
-             WHERE v.package_code = p.package_code AND lower(v.status) <> 'available') AS used_tokens,
+             WHERE v.package_code = p.package_code AND lower(v.status) <> 'available' AND v.spent_at IS NOT NULL) AS used_tokens,
+           (SELECT COUNT(*) FROM unipin_vouchers v
+             WHERE v.package_code = p.package_code AND lower(v.status) <> 'available' AND v.spent_at IS NULL) AS held_tokens,
            (SELECT COUNT(*) FROM fulfillment_orders o WHERE o.package_code = p.package_code) AS order_count,
            (SELECT price_bdt FROM reseller_prices r WHERE r.package_code = p.package_code ORDER BY r.reseller_id LIMIT 1) AS price_bdt
     FROM ff_packages p
@@ -2448,16 +2577,31 @@ const server = http.createServer(async (req, res) => {
     if (!readToken(req)) return sendJson(res, 401, { ok: false });
     try {
       let vouchers;
+      let products = [];
       try {
-        vouchers = pgJson(`SELECT v.id, v.package_code, v.masked_code, v.status, v.used_order_utr, o.shop_order_number
+        products = pgJson(`SELECT code, name, game, region, image_url, is_active
+          FROM desk_products ORDER BY sort_order, code`);
+      } catch (err) {
+        console.error('token games:', dbError(err));
+      }
+      try {
+        // state: available (in stock), held (taken by an order that is still running) or used (spent).
+        vouchers = pgJson(`SELECT v.id, v.package_code, v.masked_code, v.status,
+            COALESCE(NULLIF(v.product_code, ''), p.product_code, ${sqlString(supplier.FREE_FIRE_PRODUCT)}) AS product_code,
+            v.used_order_utr, v.used_order_number, v.used_player_uid, v.used_by, v.used_at, v.spent_at, v.created_at,
+            o.shop_order_number, o.player_uid AS order_player_uid, o.status AS order_status,
+            CASE WHEN lower(v.status) = 'available' THEN 'available'
+                 WHEN v.spent_at IS NOT NULL OR o.status = 'COMPLETED' THEN 'used'
+                 ELSE 'held' END AS state
           FROM unipin_vouchers v
+          LEFT JOIN ff_packages p ON p.package_code = v.package_code
           LEFT JOIN fulfillment_orders o ON o.uniqbd_order_utr = v.used_order_utr
           ORDER BY v.id DESC`);
       } catch (err) {
         console.error('voucher orders:', dbError(err));
         vouchers = pgJson('SELECT id, package_code, masked_code, status, used_order_utr FROM unipin_vouchers ORDER BY id DESC');
       }
-      return sendJson(res, 200, { ok: true, vouchers });
+      return sendJson(res, 200, { ok: true, products, vouchers });
     } catch {
       return sendJson(res, 500, { ok: false });
     }
@@ -2466,8 +2610,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && pathname === '/admin-api/orders/clear-pending') {
     if (!readToken(req)) return sendJson(res, 401, { ok: false });
     try {
-      pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
-        WHERE used_order_utr IN (SELECT uniqbd_order_utr FROM fulfillment_orders WHERE status <> 'COMPLETED')`);
+      returnHeldTokens(`used_order_utr IN (SELECT uniqbd_order_utr FROM fulfillment_orders WHERE status <> 'COMPLETED')`);
       rememberDismissedOrders(`status <> 'COMPLETED'`);
       pg(`DELETE FROM fulfillment_orders WHERE status <> 'COMPLETED'`);
       return sendJson(res, 200, { ok: true, message: 'Pending orders cleared.' });
@@ -2509,11 +2652,12 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  const orderAction = pathname.match(/^\/admin-api\/orders\/(\d+)\/(retry|complete|delete|toggle-pause)$/);
+  const orderAction = pathname.match(/^\/admin-api\/orders\/(\d+)\/(retry|complete|delete|toggle-pause|take-token)$/);
   if (req.method === 'POST' && orderAction) {
-    if (!readToken(req)) return sendJson(res, 401, { ok: false });
+    const staff = readToken(req);
+    if (!staff) return sendJson(res, 401, { ok: false });
     try {
-      const result = orderActionResult(Number(orderAction[1]), orderAction[2], JSON.parse(await readBody(req) || '{}'));
+      const result = orderActionResult(Number(orderAction[1]), orderAction[2], JSON.parse(await readBody(req) || '{}'), staff);
       return sendJson(res, result.status, result.body);
     } catch {
       return sendJson(res, 500, { ok: false });
@@ -2619,6 +2763,12 @@ try {
   supplier.ensureSchema();
 } catch (err) {
   console.error('supplier schema:', dbError(err));
+}
+
+try {
+  fillTokenBook();
+} catch (err) {
+  console.error('token book:', dbError(err));
 }
 
 setInterval(() => {
