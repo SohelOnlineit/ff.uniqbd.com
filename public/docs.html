@@ -182,7 +182,7 @@
         <h2>1. Quick Start Overview</h2>
         <p>Connect your top-up website to <b>FF.UniQbd Auto-Delivery API</b> in 3 simple steps:</p>
         <ol>
-          <li><b>Get Credentials:</b> Log in to your Partner Dashboard at <a href="/user/login">https://manage.uniqbd.com/user/login</a> → open <b>API Keys, Webhook &amp; Telegram</b> to copy your <code>X-API-Key</code> and <code>X-API-Secret</code>.</li>
+          <li><b>Get Credentials:</b> Log in to your Partner Dashboard at <a href="/user/login">https://manage.uniqbd.com/user/login</a> → open <b>API Keys, Webhook &amp; Telegram</b> to copy your <code>X-API-Key</code>. One key is all you need.</li>
           <li><b>Top-Up Wallet (BDT):</b> Send money to UniQbd and the admin adds it to your BDT wallet. Each order takes its price from the wallet when it is placed; a cancelled order gives the money back.</li>
           <li><b>Send Order + Receive Webhook:</b> When a customer pays on your website, call <code>POST /api/reseller/v1/order</code>. Our engine delivers the diamonds automatically and sends a signed <code>POST</code> callback to your <b>Webhook URL</b> so your website marks the order <b>COMPLETED</b> automatically!</li>
         </ol>
@@ -194,13 +194,12 @@
       <!-- 2. AUTHENTICATION -->
       <section class="card" id="auth">
         <h2>2. Authentication Headers</h2>
-        <p>Include these two headers in every backend API request (never expose your <code>X-API-Secret</code> in frontend browser JavaScript):</p>
+        <p>Include these headers in every backend API request (never expose your <code>X-API-Key</code> in frontend browser JavaScript):</p>
         <div class="code-wrap">
           <button class="copy-btn" onclick="copyCode(this)">Copy</button>
           <pre><code>Content-Type: application/json
 Accept: application/json
-X-API-Key: uniqbd_live_your_api_key_here
-X-API-Secret: uniqbd_sec_your_api_secret_here</code></pre>
+X-API-Key: uniqbd_live_your_api_key_here</code></pre>
         </div>
       </section>
 
@@ -276,7 +275,6 @@ X-API-Secret: uniqbd_sec_your_api_secret_here</code></pre>
 
 $response = Http::timeout(15)->withHeaders([
     'X-API-Key'    => env('UNIQBD_API_KEY'),
-    'X-API-Secret' => env('UNIQBD_API_SECRET'),
 ])->post('https://manage.uniqbd.com/api/reseller/v1/order', [
     'order_id'     => (string) $order->id,
     'player_uid'   => (string) $order->player_uid,
@@ -310,7 +308,6 @@ curl_setopt_array($ch, [
     CURLOPT_HTTPHEADER     => [
         'Content-Type: application/json',
         'X-API-Key: uniqbd_live_YOUR_KEY',
-        'X-API-Secret: uniqbd_sec_YOUR_SECRET',
     ],
     CURLOPT_POSTFIELDS     => $payload,
 ]);
@@ -331,7 +328,6 @@ const { data } = await axios.post('https://manage.uniqbd.com/api/reseller/v1/ord
 }, {
   headers: {
     'X-API-Key': process.env.UNIQBD_API_KEY,
-    'X-API-Secret': process.env.UNIQBD_API_SECRET,
   },
   timeout: 15000,
 });
@@ -352,7 +348,6 @@ res = requests.post(
     },
     headers={
         'X-API-Key': 'uniqbd_live_YOUR_KEY',
-        'X-API-Secret': 'uniqbd_sec_YOUR_SECRET',
     },
     timeout=15,
 )
@@ -364,7 +359,6 @@ print(res.status_code, res.json())</code></pre>
           <pre><code>curl -X POST https://manage.uniqbd.com/api/reseller/v1/order \
   -H "Content-Type: application/json" \
   -H "X-API-Key: uniqbd_live_YOUR_KEY" \
-  -H "X-API-Secret: uniqbd_sec_YOUR_SECRET" \
   -d '{"order_id":"ORD-10045","player_uid":"1234567890","package_code":"FF_25D","quantity":1}'</code></pre>
         </div>
       </section>
@@ -399,7 +393,7 @@ print(res.status_code, res.json())</code></pre>
         <h3>Step-by-Step Setup:</h3>
         <ol>
           <li>Create a <code>POST</code> endpoint on your website using one of the code templates below (disable CSRF protection on that webhook route!).</li>
-          <li>Verify the <code>X-UniQbd-Signature</code> header using HMAC-SHA256 with your <code>X-API-Secret</code> so nobody can forge fake completion callbacks.</li>
+          <li>Verify the <code>X-UniQbd-Key-Signature</code> header using HMAC-SHA256 with your <code>X-API-Key</code> so nobody can forge fake completion callbacks.</li>
           <li>When <code>status === "COMPLETED"</code>, find <code>order_id</code> in your database and mark it <b>Completed / Delivered</b>.</li>
           <li>Return HTTP <code>200 OK</code> with <code>{"ok": true}</code>.</li>
           <li>Go to <a href="/user/dashboard">Partner Dashboard</a> → <b>API Keys, Webhook &amp; Telegram</b> → paste your Webhook URL → click <b>Save Webhook URL</b> → click <b>Send Test Webhook</b> to confirm <code>HTTP 200 OK</code>!</li>
@@ -411,7 +405,7 @@ print(res.status_code, res.json())</code></pre>
           <pre><code>Content-Type: application/json
 X-UniQbd-Event: order.completed
 X-UniQbd-Timestamp: 1763720400
-X-UniQbd-Signature: &lt;hmac_sha256(timestamp + "." + rawJsonBody, your_api_secret)&gt;</code></pre>
+X-UniQbd-Key-Signature: &lt;hmac_sha256(timestamp + "." + rawJsonBody, your_api_key)&gt;</code></pre>
         </div>
 
         <h3>Webhook JSON Payload</h3>
@@ -436,7 +430,7 @@ X-UniQbd-Signature: &lt;hmac_sha256(timestamp + "." + rawJsonBody, your_api_secr
         </div>
 
         <div class="warn-box">
-          <b>Important Security Rule:</b> Always verify <code>X-UniQbd-Signature</code> before marking any order as Completed! Compute <code>HMAC-SHA256(X-UniQbd-Timestamp + "." + rawBody, your_api_secret)</code> and compare using constant-time comparison (<code>hash_equals</code> / <code>crypto.timingSafeEqual</code>).
+          <b>Important Security Rule:</b> Always verify <code>X-UniQbd-Key-Signature</code> before marking any order as Completed! Compute <code>HMAC-SHA256(X-UniQbd-Timestamp + "." + rawBody, your_api_key)</code> and compare using constant-time comparison (<code>hash_equals</code> / <code>crypto.timingSafeEqual</code>).
         </div>
       </section>
 
@@ -466,10 +460,10 @@ class UniQbdWebhookController extends Controller
 {
     public function handle(Request $request)
     {
-        $secret    = env('UNIQBD_API_SECRET');
+        $secret    = env('UNIQBD_API_KEY');
         $rawBody   = $request->getContent();
         $timestamp = $request->header('X-UniQbd-Timestamp', '');
-        $signature = $request->header('X-UniQbd-Signature', '');
+        $signature = $request->header('X-UniQbd-Key-Signature', '');
 
         // Verify HMAC-SHA256 Signature
         $expected = hash_hmac('sha256', $timestamp . '.' . $rawBody, $secret);
@@ -501,10 +495,10 @@ class UniQbdWebhookController extends Controller
 // Save as: https://yourwebsite.com/uniqbd-webhook.php
 header('Content-Type: application/json');
 
-$secret    = 'uniqbd_sec_YOUR_API_SECRET';
+$secret    = 'uniqbd_live_YOUR_API_KEY';
 $rawBody   = file_get_contents('php://input');
 $timestamp = $_SERVER['HTTP_X_UNIQBD_TIMESTAMP'] ?? '';
-$signature = $_SERVER['HTTP_X_UNIQBD_SIGNATURE'] ?? '';
+$signature = $_SERVER['HTTP_X_UNIQBD_KEY_SIGNATURE'] ?? '';
 
 $expected = hash_hmac('sha256', $timestamp . '.' . $rawBody, $secret);
 if (!$signature || !hash_equals($expected, $signature)) {
@@ -534,9 +528,9 @@ echo json_encode(['ok' => true]);</code></pre>
 
 // Capture rawBody in express.json({ verify: (req, res, buf) => { req.rawBody = buf.toString('utf8'); } })
 app.post('/api/uniqbd-webhook', async (req, res) => {
-  const secret = process.env.UNIQBD_API_SECRET;
+  const secret = process.env.UNIQBD_API_KEY;
   const ts = req.headers['x-uniqbd-timestamp'] || '';
-  const sig = req.headers['x-uniqbd-signature'] || '';
+  const sig = req.headers['x-uniqbd-key-signature'] || '';
   const expected = crypto.createHmac('sha256', secret).update(`${ts}.${req.rawBody || ''}`).digest('hex');
 
   if (!sig || sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
@@ -560,10 +554,10 @@ from flask import Flask, request, jsonify
 
 @app.route('/api/uniqbd-webhook', methods=['POST'])
 def uniqbd_webhook():
-    secret = 'uniqbd_sec_YOUR_API_SECRET'.encode()
+    secret = 'uniqbd_live_YOUR_API_KEY'.encode()
     raw_body = request.get_data(as_text=True)
     ts = request.headers.get('X-UniQbd-Timestamp', '')
-    sig = request.headers.get('X-UniQbd-Signature', '')
+    sig = request.headers.get('X-UniQbd-Key-Signature', '')
 
     expected = hmac.new(secret, f"{ts}.{raw_body}".encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(expected, sig):
@@ -590,7 +584,7 @@ def uniqbd_webhook():
           </thead>
           <tbody>
             <tr><td><code>200</code></td><td><code>ok: true</code></td><td>Order accepted &amp; queued (or already exists — idempotent).</td></tr>
-            <tr><td><code>401</code></td><td><code>INVALID_API_KEY / INVALID_API_SECRET</code></td><td>Wrong API Key or API Secret header.</td></tr>
+            <tr><td><code>401</code></td><td><code>INVALID_API_KEY</code></td><td>Wrong or missing X-API-Key header.</td></tr>
             <tr><td><code>402</code></td><td><code>INSUFFICIENT_BALANCE</code></td><td>Not enough available BDT in your wallet — top up at <code>/user/dashboard</code>.</td></tr>
             <tr><td><code>400</code></td><td><code>PRICE_NOT_CONFIGURED</code></td><td>Admin has not set a BDT price for this package yet.</td></tr>
             <tr><td><code>400</code></td><td><code>PACKAGE_NOT_FOUND</code></td><td>Invalid <code>package_code</code>.</td></tr>

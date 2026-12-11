@@ -131,7 +131,7 @@ module.exports = function makeSupplier(h) {
       FROM resellers WHERE id = ${Number(id)} LIMIT 1`);
   }
 
-  // Each shop is found by its own API key; the secret must match too.
+  // Each shop is found by its own API key alone. A shop that still sends its old secret must send the right one.
   function shopForApi(req) {
     const key = String(req.headers['x-api-key'] || '').trim();
     if (key.length < 10 || key.length > 200) return null;
@@ -139,7 +139,9 @@ module.exports = function makeSupplier(h) {
         COALESCE(wallet_balance, 0) AS wallet_balance, COALESCE(pay_from_wallet, 1) AS pay_from_wallet
       FROM resellers WHERE api_key = ${sqlString(key)} LIMIT 1`);
     if (!row || !on(row.is_active)) return null;
-    if (!safeEqual(req.headers['x-api-key'], row.api_key) || !safeEqual(req.headers['x-api-secret'], row.api_secret)) return null;
+    if (!safeEqual(req.headers['x-api-key'], row.api_key)) return null;
+    const sentSecret = req.headers['x-api-secret'];
+    if (sentSecret !== undefined && String(sentSecret).trim() !== '' && !safeEqual(sentSecret, row.api_secret)) return null;
     return row;
   }
 
@@ -299,7 +301,7 @@ module.exports = function makeSupplier(h) {
   function sendWebhook(shopId, event, order, extra) {
     let shop = null;
     try {
-      shop = pgOne(`SELECT api_secret, webhook_url FROM resellers WHERE id = ${Number(shopId)} LIMIT 1`);
+      shop = pgOne(`SELECT api_key, api_secret, webhook_url FROM resellers WHERE id = ${Number(shopId)} LIMIT 1`);
     } catch (err) {
       console.error('webhook shop:', dbError(err));
       return;
@@ -332,7 +334,9 @@ module.exports = function makeSupplier(h) {
 
   function postWebhook(shop, event, payload) {
     const timestamp = String(Math.floor(Date.now() / 1000));
-    const signature = crypto.createHmac('sha256', shop.api_secret).update(timestamp + '.' + payload).digest('hex');
+    const signature = crypto.createHmac('sha256', String(shop.api_secret || '')).update(timestamp + '.' + payload).digest('hex');
+    // Signed with the API key: a shop that keeps only the key checks this one.
+    const keySignature = crypto.createHmac('sha256', String(shop.api_key || '')).update(timestamp + '.' + payload).digest('hex');
     return fetch(shop.webhook_url, {
       method: 'POST',
       headers: {
@@ -340,6 +344,7 @@ module.exports = function makeSupplier(h) {
         'X-UniQbd-Event': event,
         'X-UniQbd-Timestamp': timestamp,
         'X-UniQbd-Signature': signature,
+        'X-UniQbd-Key-Signature': keySignature,
       },
       body: payload,
       signal: AbortSignal.timeout(10000),

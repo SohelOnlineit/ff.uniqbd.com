@@ -334,13 +334,6 @@
               <button class="btn btn-sm" onclick="copyField('myApiKey')">Copy</button>
             </div>
           </div>
-          <div class="field">
-            <label>X-API-Secret (Keep Private — Used for API Calls &amp; Webhook Signature)</label>
-            <div class="key-row">
-              <input type="text" id="myApiSecret" class="mono" readonly />
-              <button class="btn btn-sm" onclick="copyField('myApiSecret')">Copy</button>
-            </div>
-          </div>
         </div>
 
         <div class="card">
@@ -416,12 +409,12 @@ GET https://manage.uniqbd.com/api/reseller/v1/packages</pre>
   "completed_at": "2026-11-21T12:00:00.000Z"
 }</pre>
           <pre class="code">&lt;?php
-$secret    = 'YOUR_API_SECRET';
+$apiKey    = 'YOUR_API_KEY';
 $rawBody   = file_get_contents('php://input');
 $timestamp = $_SERVER['HTTP_X_UNIQBD_TIMESTAMP'] ?? '';
-$signature = $_SERVER['HTTP_X_UNIQBD_SIGNATURE'] ?? '';
+$signature = $_SERVER['HTTP_X_UNIQBD_KEY_SIGNATURE'] ?? '';
 
-$expected = hash_hmac('sha256', $timestamp . '.' . $rawBody, $secret);
+$expected = hash_hmac('sha256', $timestamp . '.' . $rawBody, $apiKey);
 if (!hash_equals($expected, $signature)) {
     http_response_code(401);
     exit('Invalid signature');
@@ -504,8 +497,7 @@ echo json_encode(['ok' => true]);</pre>
     function renderDocs(apiKey) {
       document.getElementById('docHeaders').textContent =
 `Content-Type: application/json
-X-API-Key: ${apiKey}
-X-API-Secret: YOUR_API_SECRET`;
+X-API-Key: ${apiKey}`;
 
       document.getElementById('docOrderCurl').textContent =
 `curl -X POST https://manage.uniqbd.com/api/reseller/v1/order \\
@@ -581,7 +573,6 @@ X-API-Secret: YOUR_API_SECRET`;
       document.getElementById('stProc').textContent = d.stats.processing_orders;
 
       document.getElementById('myApiKey').value = p.api_key;
-      document.getElementById('myApiSecret').value = p.api_secret;
       if (document.activeElement !== document.getElementById('myWebhookUrl')) {
         document.getElementById('myWebhookUrl').value = p.webhook_url || '';
       }

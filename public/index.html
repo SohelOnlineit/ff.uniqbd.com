@@ -1526,11 +1526,8 @@
               <input type="text" id="setApiKey" readonly style="font-family:monospace;font-size:12px;" />
               <button type="button" class="btn btn-secondary btn-sm" onclick="copyExtKey('setApiKey')">Copy</button>
             </div>
-            <div class="info-label" style="margin-top:10px;">API secret (for uniqbd.com)</div>
-            <div class="key-row">
-              <input type="text" id="setApiSecret" readonly style="font-family:monospace;font-size:12px;" />
-              <button type="button" class="btn btn-secondary btn-sm" onclick="copyExtKey('setApiSecret')">Copy</button>
-              <button type="button" class="btn btn-secondary btn-sm" onclick="renewKeys('api')">Generate new</button>
+            <div class="key-row" style="margin-top:8px;">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="renewKeys('api')">Generate new key</button>
             </div>
           </div>
         </div>
@@ -2582,7 +2579,7 @@
       renderOrders();
 
       const s = d.security_info || {};
-      for (const [id, value] of [['setExtKey', s.extension_key], ['setApiKey', s.api_key], ['setApiSecret', s.api_secret]]) {
+      for (const [id, value] of [['setExtKey', s.extension_key], ['setApiKey', s.api_key]]) {
         const box = document.getElementById(id);
         if (box) {
           box.value = maskSecret(value);
@@ -2638,7 +2635,6 @@
         infoBox(ICONS.send, 'Order API', `<code>${esc(link.api_url || '')}</code>`),
         infoBox(ICONS.send, 'Webhook', `<code>${esc(link.webhook_url || 'Not set')}</code>`),
         infoBox(ICONS.lock, 'API key', pill(link.api_key_saved, 'Saved', 'Missing')),
-        infoBox(ICONS.lock, 'API secret', pill(link.api_secret_saved, 'Saved', 'Missing')),
         infoBox(ICONS.check, 'Webhook target', pill(link.webhook_ready, 'uniqbd.com', 'Wrong')),
         infoBox(ICONS.play, 'Extension', pill(online, 'Online', 'Offline')),
         infoBox(ICONS.send, 'Telegram', pill(d.security_info && d.security_info.telegram_connected, 'Active', 'Off')),

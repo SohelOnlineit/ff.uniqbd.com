@@ -1647,7 +1647,7 @@ function uniqbdLink() {
     LIMIT 15
   `);
   const webhookUrl = String(reseller.webhook_url || '');
-  const apiReady = flagOn(reseller.api_key_saved) && flagOn(reseller.api_secret_saved) && flagOn(reseller.is_active);
+  const apiReady = flagOn(reseller.api_key_saved) && flagOn(reseller.is_active);
   const webhookReady = webhookUrl === expectedWebhook;
   return {
     shop: 'uniqbd.com',

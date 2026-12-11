@@ -349,11 +349,8 @@
                 </div>
               </div>
               <div class="field">
-                <label>API Secret (X-API-Secret)</label>
                 <div class="key-row">
-                  <input type="text" id="mgApiSecret" class="mono" readonly />
-                  <button class="btn btn-sm" onclick="copyField('mgApiSecret')">Copy</button>
-                  <button class="btn btn-sm" onclick="regenKeys()">Regenerate</button>
+                  <button class="btn btn-sm" onclick="regenKeys()">Regenerate API key</button>
                 </div>
               </div>
             </div>
@@ -581,7 +578,6 @@
       document.getElementById('mgWalletVal').textContent = `${r.wallet_balance} BDT`;
 
       document.getElementById('mgApiKey').value = r.api_key;
-      document.getElementById('mgApiSecret').value = r.api_secret;
       document.getElementById('edShop').value = r.shop_name;
       document.getElementById('edWebhook').value = r.webhook_url || '';
       document.getElementById('edActive').value = r.is_active ? '1' : '0';
