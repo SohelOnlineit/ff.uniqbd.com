@@ -224,11 +224,11 @@ function changeAdminPassword(username, body) {
   const confirm = String(body.confirm_password || '').trim();
   const changingPass = next.length > 0 || confirm.length > 0;
   if (!current) return { status: 400, body: { ok: false, error: 'Enter the current password.' } };
-  if (!/^[A-Za-z0-9._-]{3,32}$/.test(nextName)) {
-    return { status: 400, body: { ok: false, error: 'Admin ID must be 3 to 32 letters, numbers, dots, dashes, or underscores.' } };
+  if (!ADMIN_NAME.test(nextName)) {
+    return { status: 400, body: { ok: false, error: 'Admin ID must be 3 to 64 characters: letters, numbers, or . _ - @ +' } };
   }
   if (changingPass) {
-    if (next.length < 8 || next.length > 128) return { status: 400, body: { ok: false, error: 'New password must be 8 to 128 characters.' } };
+    if (next.length < ADMIN_PASSWORD_MIN || next.length > 128) return { status: 400, body: { ok: false, error: 'New password must be 6 to 128 characters.' } };
     if (next !== confirm) return { status: 400, body: { ok: false, error: 'New passwords do not match.' } };
     if (next === current) return { status: 400, body: { ok: false, error: 'Choose a different password.' } };
   }
@@ -256,7 +256,10 @@ function changeAdminPassword(username, body) {
   return { status: 200, body: { ok: true, username: nextName, token: signToken(saved.username, saved.password_hash), message } };
 }
 
-const ADMIN_NAME = /^[A-Za-z0-9._-]{3,32}$/;
+// Admin ID: 3 to 64 letters, numbers or . _ - @ + (an email address works too).
+const ADMIN_NAME = /^[A-Za-z0-9._@+-]{3,64}$/;
+// Passwords may use any characters; only the length is checked.
+const ADMIN_PASSWORD_MIN = 6;
 const ADMIN_LIMIT = 20;
 
 function listAdmins(currentUsername) {
@@ -273,13 +276,14 @@ function listAdmins(currentUsername) {
 
 function addAdmin(actor, body) {
   const username = String(body.username || '').trim();
-  const password = String(body.password || '');
-  const confirm = String(body.confirm_password || '');
+  // Trimmed like the login form, so a stray space does not lock the new admin out.
+  const password = String(body.password || '').trim();
+  const confirm = String(body.confirm_password || '').trim();
   if (!ADMIN_NAME.test(username)) {
-    return { status: 400, body: { ok: false, error: 'Admin ID must be 3 to 32 letters, numbers, dots, dashes, or underscores.' } };
+    return { status: 400, body: { ok: false, error: 'Admin ID must be 3 to 64 characters: letters, numbers, or . _ - @ +' } };
   }
-  if (password.length < 8 || password.length > 128) {
-    return { status: 400, body: { ok: false, error: 'Password must be 8 to 128 characters.' } };
+  if (password.length < ADMIN_PASSWORD_MIN || password.length > 128) {
+    return { status: 400, body: { ok: false, error: 'Password must be 6 to 128 characters.' } };
   }
   if (password !== confirm) return { status: 400, body: { ok: false, error: 'Passwords do not match.' } };
   const count = pgOne('SELECT COUNT(*)::int AS n FROM admins') || {};
@@ -1982,7 +1986,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  const adminRemove = pathname.match(/^\/admin-api\/admins\/([A-Za-z0-9._-]{3,32})$/);
+  const adminRemove = pathname.match(/^\/admin-api\/admins\/([A-Za-z0-9._@+-]{3,64})$/);
   if (adminRemove && req.method === 'DELETE') {
     const username = readToken(req);
     if (!username) return sendJson(res, 401, { ok: false });

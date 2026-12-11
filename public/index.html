@@ -1501,15 +1501,15 @@
             <form id="adminForm">
               <div class="field">
                 <label for="admUser">Admin ID</label>
-                <input type="text" id="admUser" required minlength="3" maxlength="32" autocomplete="off" placeholder="desk.admin" />
+                <input type="text" id="admUser" required minlength="3" maxlength="64" autocomplete="off" placeholder="desk.admin" />
               </div>
               <div class="field">
                 <label for="admPass">Password</label>
-                <input type="password" id="admPass" required minlength="8" maxlength="128" autocomplete="new-password" />
+                <input type="password" id="admPass" required minlength="6" maxlength="128" autocomplete="new-password" />
               </div>
               <div class="field">
                 <label for="admConfirm">Confirm password</label>
-                <input type="password" id="admConfirm" required minlength="8" maxlength="128" autocomplete="new-password" />
+                <input type="password" id="admConfirm" required minlength="6" maxlength="128" autocomplete="new-password" />
               </div>
               <p id="admErr" style="color:#fb7185;font-size:12px;margin:0 0 10px;"></p>
               <button type="submit" class="btn btn-primary">Add admin</button>
@@ -1530,7 +1530,7 @@
           <form id="securityForm">
             <div class="field">
               <label for="secUser">Admin ID</label>
-              <input type="text" id="secUser" required minlength="3" maxlength="32" autocomplete="username" />
+              <input type="text" id="secUser" required minlength="3" maxlength="64" autocomplete="off" />
             </div>
             <div class="field">
               <label for="secCurrent">Current password</label>
@@ -1538,11 +1538,11 @@
             </div>
             <div class="field">
               <label for="secNext">New password</label>
-              <input type="password" id="secNext" minlength="8" maxlength="128" autocomplete="new-password" placeholder="Leave blank to keep the current password" />
+              <input type="password" id="secNext" minlength="6" maxlength="128" autocomplete="new-password" placeholder="Leave blank to keep the current password" />
             </div>
             <div class="field">
               <label for="secConfirm">Confirm new password</label>
-              <input type="password" id="secConfirm" minlength="8" maxlength="128" autocomplete="new-password" placeholder="Leave blank to keep the current password" />
+              <input type="password" id="secConfirm" minlength="6" maxlength="128" autocomplete="new-password" placeholder="Leave blank to keep the current password" />
             </div>
             <p id="secErr" style="color:#fb7185;font-size:12px;margin:0 0 10px;"></p>
             <button type="submit" class="btn btn-primary">Save login</button>
