@@ -309,7 +309,9 @@ function tokenStamp(passwordHash) {
   return crypto.createHash('sha256').update(String(passwordHash || '')).digest('base64url').slice(0, 16);
 }
 
-const SESSION_MS = 5 * 365 * 24 * 60 * 60 * 1000;
+// Owner's rule: an admin stays signed in for 10 years. Each page load renews the token,
+// so only a password change, a new admin ID or Logout ends a session.
+const SESSION_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 
 function signToken(username, passwordHash) {
   const body = Buffer.from(JSON.stringify({
@@ -342,6 +344,16 @@ function noteLoginFail(ip) {
 }
 
 function readToken(req) {
+  try {
+    return tokenUser(req);
+  } catch {
+    return null;
+  }
+}
+
+// Like readToken, but a database failure throws instead of looking like a bad token,
+// so /admin-api/me can answer 503 and the page keeps the admin signed in.
+function tokenUser(req) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : '';
   const cut = token.indexOf('.');
@@ -352,15 +364,16 @@ function readToken(req) {
   const left = Buffer.from(sig);
   const right = Buffer.from(expected);
   if (left.length !== right.length || !crypto.timingSafeEqual(left, right)) return null;
+  let payload;
   try {
-    const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-    if (!payload.u || !payload.s || !payload.exp || payload.exp < Date.now()) return null;
-    const row = pgOne(`SELECT username, password_hash FROM admins WHERE username = ${sqlString(payload.u)} LIMIT 1`);
-    if (!row || payload.s !== tokenStamp(row.password_hash)) return null;
-    return row.username;
+    payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
   } catch {
     return null;
   }
+  if (!payload.u || !payload.s || !payload.exp || payload.exp < Date.now()) return null;
+  const row = pgOne(`SELECT username, password_hash FROM admins WHERE username = ${sqlString(payload.u)} LIMIT 1`);
+  if (!row || payload.s !== tokenStamp(row.password_hash)) return null;
+  return row.username;
 }
 
 function num(value) {
@@ -1992,9 +2005,15 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (pathname === '/admin-api/me') {
-    const username = readToken(req);
-    if (!username) return sendJson(res, 401, { ok: false });
-    const row = pgOne(`SELECT username, password_hash FROM admins WHERE username = ${sqlString(username)} LIMIT 1`);
+    let row;
+    try {
+      const username = tokenUser(req);
+      if (!username) return sendJson(res, 401, { ok: false });
+      row = pgOne(`SELECT username, password_hash FROM admins WHERE username = ${sqlString(username)} LIMIT 1`);
+    } catch (err) {
+      console.error('session check:', dbError(err));
+      return sendJson(res, 503, { ok: false, error: 'Server is busy. Try again.' });
+    }
     if (!row) return sendJson(res, 401, { ok: false });
     return sendJson(res, 200, { ok: true, username: row.username, token: signToken(row.username, row.password_hash) });
   }

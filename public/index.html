@@ -1859,13 +1859,22 @@
       if (savedToken) {
         headers['Authorization'] = 'Bearer ' + savedToken;
       }
-      const res = await fetch(url, {
-        credentials: 'same-origin',
-        cache: 'no-store',
-        ...opts,
-        headers,
-      });
-      return res.json();
+      let res;
+      try {
+        res = await fetch(url, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          ...opts,
+          headers,
+        });
+      } catch {
+        return { ok: false, status: 0, error: 'No connection. Try again.' };
+      }
+      // A restart or proxy error can answer with HTML; never treat that as signed out.
+      const data = await res.json().catch(() => null);
+      if (!data || typeof data !== 'object') return { ok: false, status: res.status, error: 'Server is busy. Try again.' };
+      if (data.status === undefined) data.status = res.status;
+      return data;
     }
 
     async function checkAuth() {
@@ -1885,10 +1894,14 @@
         const secUser = document.getElementById('secUser');
         if (secUser) secUser.value = me.username || '';
         loadDashboard();
-      } else {
+      } else if (me.status === 401 || !localStorage.getItem('uniqbd_admin_token')) {
+        // Only a token the server really refuses signs the admin out.
         localStorage.removeItem('uniqbd_admin_token');
         document.getElementById('appView').classList.add('hidden');
         document.getElementById('loginView').classList.remove('hidden');
+      } else {
+        // Server restarting or busy: stay signed in and check again shortly.
+        setTimeout(checkAuth, 5000);
       }
     }
 
