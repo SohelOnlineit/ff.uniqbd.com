@@ -821,6 +821,77 @@ module.exports = function makeSupplier(h) {
     };
   }
 
+  // ---------- products (desk admin) ----------
+
+  // Every product with its packages and how many shops can buy each one.
+  function adminProducts() {
+    const products = pgJson(`SELECT code, name, game, region, description, player_field, sort_order, is_active,
+        to_char(created_at, 'YYYY-MM-DD') AS created_at
+      FROM desk_products ORDER BY sort_order, code`);
+    const packages = pgJson(`SELECT p.id, p.package_code, p.name, p.diamonds, p.unipin_uc_cost, p.is_active,
+        COALESCE(p.region, '${REGION}') AS region, COALESCE(p.product_code, '${FREE_FIRE_PRODUCT}') AS product_code,
+        (SELECT COUNT(DISTINCT rp.reseller_id) FROM reseller_prices rp
+          WHERE rp.package_code = p.package_code AND rp.price_bdt > 0 AND COALESCE(rp.is_active, 1) = 1) AS shops_priced
+      FROM ff_packages p ORDER BY p.id`);
+    const shops = pgOne('SELECT COUNT(*) AS n FROM resellers') || {};
+    return products.map((product) => ({
+      code: product.code,
+      name: product.name,
+      game: product.game,
+      region: product.region,
+      description: product.description || '',
+      player_field: product.player_field || 'Player UID',
+      sort_order: num(product.sort_order),
+      is_active: on(product.is_active) ? 1 : 0,
+      created_at: product.created_at,
+      shop_count: num(shops.n),
+      packages: packages
+        .filter((row) => row.product_code === product.code)
+        .map((row) => ({
+          id: num(row.id),
+          package_code: row.package_code,
+          name: row.name,
+          region: row.region,
+          diamonds: num(row.diamonds),
+          unipin_uc_cost: num(row.unipin_uc_cost),
+          is_active: on(row.is_active) ? 1 : 0,
+          shops_priced: num(row.shops_priced),
+        })),
+    }));
+  }
+
+  // Creates a product (code is null) or changes one. Packages are edited in Settings.
+  function saveProduct(code, body) {
+    const text = (value, max) => String(value == null ? '' : value).trim().slice(0, max);
+    const name = text(body.name, 120);
+    const game = text(body.game, 60);
+    const description = text(body.description, 1000);
+    const playerField = text(body.player_field, 40) || 'Player UID';
+    const sortOrder = Math.max(0, Math.min(9999, Math.round(Number(body.sort_order) || 0)));
+    const active = body.is_active === false || Number(body.is_active) === 0 ? 0 : 1;
+    if (!name || !game) return { status: 400, body: { ok: false, error: 'Name and game are required.' } };
+    if (code) {
+      if (!pgOne(`SELECT code FROM desk_products WHERE code = ${sqlString(code)}`)) {
+        return { status: 404, body: { ok: false, error: 'Product not found.' } };
+      }
+      pg(`UPDATE desk_products SET name = ${sqlString(name)}, game = ${sqlString(game)},
+        description = ${sqlString(description)}, player_field = ${sqlString(playerField)},
+        sort_order = ${sortOrder}, is_active = ${active} WHERE code = ${sqlString(code)}`);
+      return { status: 200, body: { ok: true, code } };
+    }
+    const newCode = text(body.code, 40).toUpperCase().replace(/[^A-Z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+    if (!/^[A-Z0-9_]{2,40}$/.test(newCode)) {
+      return { status: 400, body: { ok: false, error: 'Code: 2-40 letters, numbers or _ (e.g. PUBG_UC_BD).' } };
+    }
+    if (pgOne(`SELECT code FROM desk_products WHERE code = ${sqlString(newCode)}`)) {
+      return { status: 409, body: { ok: false, error: 'That code is already used.' } };
+    }
+    pg(`INSERT INTO desk_products (code, name, game, region, description, player_field, sort_order, is_active)
+      VALUES (${sqlString(newCode)}, ${sqlString(name)}, ${sqlString(game)}, '${REGION}', ${sqlString(description)},
+        ${sqlString(playerField)}, ${body.sort_order == null || body.sort_order === '' ? '(SELECT COALESCE(MAX(sort_order), 0) + 1 FROM desk_products)' : sortOrder}, ${active})`);
+    return { status: 200, body: { ok: true, code: newCode } };
+  }
+
   // ---------- routes ----------
 
   // Returns true when it answered the request.
@@ -935,6 +1006,19 @@ module.exports = function makeSupplier(h) {
         } else {
           sendJson(res, 404, { ok: false });
         }
+        return true;
+      }
+      if (pathname === '/super-api/products' && req.method === 'GET') {
+        sendJson(res, 200, { ok: true, products: adminProducts() });
+        return true;
+      }
+      if (pathname === '/super-api/products' && req.method === 'POST') {
+        reply(saveProduct(null, await json()));
+        return true;
+      }
+      const productMatch = pathname.match(/^\/super-api\/products\/([A-Z0-9_]{2,40})$/);
+      if (productMatch && req.method === 'PUT') {
+        reply(saveProduct(productMatch[1], await json()));
         return true;
       }
       const orderMatch = pathname.match(/^\/super-api\/orders\/(\d+)\/(complete|cancel|retry)$/);

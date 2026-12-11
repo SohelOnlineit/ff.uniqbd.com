@@ -397,6 +397,14 @@
     .tone-home { --nav-tone: #26bfb0; }
     .tone-orders { --nav-tone: #f472b6; }
     .tone-tokens { --nav-tone: #e2b15a; }
+    .tone-products { --nav-tone: #a78bfa; }
+    .prod-card { margin-bottom: 16px; }
+    .prod-meta { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+    .prod-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; border: 1px solid rgba(148,163,184,.3); color: var(--muted); }
+    .prod-chip.on { color: #34d399; border-color: rgba(16,185,129,.45); background: rgba(16,185,129,.1); }
+    .prod-chip.off { color: #f87171; border-color: rgba(239,68,68,.45); background: rgba(239,68,68,.1); }
+    .prod-desc { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+    .prod-edit { border-top: 1px solid rgba(148,163,184,.15); margin-top: 14px; padding-top: 14px; }
     .tone-accounts { --nav-tone: #38bdf8; }
     .tone-settings { --nav-tone: #94a3b8; }
     .tab-btn .ico { width: 28px; height: 28px; padding: 6px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--nav-tone, #26bfb0) 42%, transparent); background: color-mix(in srgb, var(--nav-tone, #26bfb0) 16%, transparent); color: var(--nav-tone, #26bfb0); }
@@ -1062,6 +1070,10 @@
           <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
           Orders
         </button>
+        <button class="tab-btn tone-products" onclick="switchTab('products', this)">
+          <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+          Products
+        </button>
         <button class="tab-btn tone-tokens" onclick="switchTab('vouchers', this)">
           <svg class="ico ico-sm" viewBox="0 0 24 24"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/></svg>
           Tokens
@@ -1222,6 +1234,27 @@
       </section>
 
       <!-- TAB 2: TOKENS -->
+      <section id="tab-products" class="tab-pane hidden">
+        <div class="card">
+          <div class="card-head">
+            <div><div class="card-title">Products</div></div>
+            <button type="button" class="btn btn-primary btn-sm" onclick="toggleNewProduct()">+ New product</button>
+          </div>
+          <p class="prod-desc">Products the shops (uniqbd.com, AmarPin and other API buyers) can import. Each shop sees a product with the packages you priced for it in <a href="/admin">Admin</a>. Package names, costs and on/off are in Settings &gt; Packages.</p>
+          <form id="newProductForm" class="hidden" onsubmit="createProduct(event)">
+            <div class="grid-2">
+              <div class="field"><label>Code * (e.g. PUBG_UC_BD)</label><input type="text" id="npCode" maxlength="40" required /></div>
+              <div class="field"><label>Name *</label><input type="text" id="npName" maxlength="120" placeholder="e.g. PUBG Mobile UC (BD)" required /></div>
+              <div class="field"><label>Game *</label><input type="text" id="npGame" maxlength="60" placeholder="e.g. PUBG Mobile" required /></div>
+              <div class="field"><label>Customer field</label><input type="text" id="npField" maxlength="40" value="Player UID" /></div>
+            </div>
+            <div class="field"><label>Description</label><textarea id="npDesc" rows="2" maxlength="1000" style="width:100%;"></textarea></div>
+            <button type="submit" class="btn btn-primary btn-sm">Add product</button>
+          </form>
+        </div>
+        <div id="productsList"><div class="card" style="color:var(--muted);">Loading products…</div></div>
+      </section>
+
       <section id="tab-vouchers" class="tab-pane hidden">
         <section class="stats-grid">
           <div class="stat-card">
@@ -1723,13 +1756,115 @@
         const matchBtn = document.querySelector(`.tab-btn[onclick*="'${name}'"]`);
         if (matchBtn) matchBtn.classList.add('active');
       }
-      const titles = { website: 'Dashboard', orders: 'Orders', vouchers: 'Tokens', accounts: 'Accounts', settings: 'Settings' };
+      const titles = { website: 'Dashboard', orders: 'Orders', products: 'Products', vouchers: 'Tokens', accounts: 'Accounts', settings: 'Settings' };
       document.querySelectorAll('.topbar-title').forEach((title) => {
         title.textContent = titles[name] || 'Overview';
       });
       localStorage.setItem('uniqbd_active_tab', name);
       setNavOpen(false);
       if (name === 'vouchers') loadVouchers();
+      if (name === 'products') loadProducts();
+    }
+
+    // ---------- Products ----------
+    let deskProducts = [];
+
+    async function loadProducts() {
+      const r = await api('/super-api/products');
+      const box = document.getElementById('productsList');
+      if (!r.ok) {
+        box.innerHTML = '<div class="card" style="color:#f87171;">' + esc(r.error || 'Could not load products.') + '</div>';
+        return;
+      }
+      deskProducts = r.products || [];
+      box.innerHTML = deskProducts.length ? deskProducts.map(productCardHtml).join('') : '<div class="card" style="color:var(--muted);">No products yet.</div>';
+    }
+
+    function productCardHtml(p) {
+      const live = p.packages.filter((row) => row.is_active).length;
+      const rows = p.packages.map((row) => '<tr>'
+        + '<td>' + esc(row.name) + '</td>'
+        + '<td><code>' + esc(row.package_code) + '</code></td>'
+        + '<td>' + esc(row.diamonds) + '</td>'
+        + '<td>' + esc(row.unipin_uc_cost) + '</td>'
+        + '<td>' + esc(row.shops_priced) + ' / ' + esc(p.shop_count) + '</td>'
+        + '<td><span class="prod-chip ' + (row.is_active ? 'on' : 'off') + '">' + (row.is_active ? 'On' : 'Off') + '</span></td>'
+        + '</tr>').join('');
+      const id = esc(p.code);
+      return '<div class="card prod-card">'
+        + '<div class="card-head"><div><div class="card-title">' + esc(p.name) + '</div></div>'
+        + '<button type="button" class="btn btn-secondary btn-sm" onclick="toggleProductEdit(\'' + id + '\')">Edit</button></div>'
+        + '<div class="prod-meta">'
+        + '<span class="prod-chip ' + (p.is_active ? 'on' : 'off') + '">' + (p.is_active ? 'Shops can import' : 'Hidden from shops') + '</span>'
+        + '<span class="prod-chip">' + esc(p.game) + '</span>'
+        + '<span class="prod-chip">Region ' + esc(p.region) + '</span>'
+        + '<span class="prod-chip">' + live + ' / ' + p.packages.length + ' packages on</span>'
+        + '<span class="prod-chip"><code>' + id + '</code></span>'
+        + '</div>'
+        + (p.description ? '<p class="prod-desc">' + esc(p.description) + '</p>' : '')
+        + (p.packages.length
+          ? '<div class="table-wrap"><table><thead><tr><th>Package</th><th>Code</th><th>Diamonds</th><th>UC cost</th><th>Shops priced</th><th>Status</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+          : '<p class="prod-desc">No packages in this product yet.</p>')
+        + '<form id="pe_' + id + '" class="prod-edit hidden" onsubmit="saveProductEdit(event, \'' + id + '\')">'
+        + '<div class="grid-2">'
+        + '<div class="field"><label>Name</label><input type="text" id="pe_name_' + id + '" maxlength="120" value="' + esc(p.name) + '" required /></div>'
+        + '<div class="field"><label>Game</label><input type="text" id="pe_game_' + id + '" maxlength="60" value="' + esc(p.game) + '" required /></div>'
+        + '<div class="field"><label>Customer field</label><input type="text" id="pe_field_' + id + '" maxlength="40" value="' + esc(p.player_field) + '" /></div>'
+        + '<div class="field"><label>Order in list</label><input type="number" id="pe_sort_' + id + '" min="0" max="9999" value="' + esc(p.sort_order) + '" /></div>'
+        + '</div>'
+        + '<div class="field"><label>Description</label><textarea id="pe_desc_' + id + '" rows="2" maxlength="1000" style="width:100%;">' + esc(p.description) + '</textarea></div>'
+        + '<div class="field"><label><input type="checkbox" id="pe_on_' + id + '"' + (p.is_active ? ' checked' : '') + ' /> Shops can import this product</label></div>'
+        + '<button type="submit" class="btn btn-primary btn-sm">Save product</button>'
+        + '</form>'
+        + '</div>';
+    }
+
+    function toggleNewProduct() {
+      document.getElementById('newProductForm').classList.toggle('hidden');
+    }
+
+    function toggleProductEdit(code) {
+      const form = document.getElementById('pe_' + code);
+      if (form) form.classList.toggle('hidden');
+    }
+
+    async function saveProductEdit(event, code) {
+      event.preventDefault();
+      const v = (key) => document.getElementById('pe_' + key + '_' + code);
+      const r = await api('/super-api/products/' + encodeURIComponent(code), {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: v('name').value,
+          game: v('game').value,
+          player_field: v('field').value,
+          sort_order: v('sort').value,
+          description: v('desc').value,
+          is_active: v('on').checked ? 1 : 0,
+        }),
+      });
+      showToast(r.ok ? 'Product saved.' : (r.error || 'Save failed.'));
+      if (r.ok) loadProducts();
+    }
+
+    async function createProduct(event) {
+      event.preventDefault();
+      const r = await api('/super-api/products', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: document.getElementById('npCode').value,
+          name: document.getElementById('npName').value,
+          game: document.getElementById('npGame').value,
+          player_field: document.getElementById('npField').value,
+          description: document.getElementById('npDesc').value,
+        }),
+      });
+      showToast(r.ok ? 'Product added.' : (r.error || 'Could not add the product.'));
+      if (r.ok) {
+        event.target.reset();
+        document.getElementById('npField').value = 'Player UID';
+        toggleNewProduct();
+        loadProducts();
+      }
     }
 
     function setNavOpen(open) {
@@ -1889,7 +2024,7 @@
         document.getElementById('loginView').classList.add('hidden');
         document.getElementById('appView').classList.remove('hidden');
         const savedTab = localStorage.getItem('uniqbd_active_tab') || 'website';
-        const lastTab = ['website', 'orders', 'vouchers', 'accounts', 'settings'].includes(savedTab) ? savedTab : 'website';
+        const lastTab = ['website', 'orders', 'products', 'vouchers', 'accounts', 'settings'].includes(savedTab) ? savedTab : 'website';
         switchTab(lastTab, null);
         const secUser = document.getElementById('secUser');
         if (secUser) secUser.value = me.username || '';
