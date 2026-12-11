@@ -1871,7 +1871,10 @@
       });
       localStorage.setItem('uniqbd_active_tab', name);
       setNavOpen(false);
-      if (name === 'vouchers') loadVouchers();
+      if (name === 'vouchers') {
+        resetTokenView();
+        loadVouchers();
+      }
       if (name === 'products') loadProducts();
     }
 
@@ -2371,6 +2374,18 @@
       document.getElementById('vouchersListBody').innerHTML = rows.length === 0
         ? `<tr><td colspan="7" class="empty-row" style="color:var(--muted);">${esc(empty)}</td></tr>`
         : rows.map((v) => tokenRowHtml(v)).join('');
+    }
+
+    // Opening Tokens from the menu always starts with no game picked, the packages closed,
+    // and the list filter and search cleared.
+    function resetTokenView() {
+      selectedTokenGame = '';
+      selectedPackageCode = '';
+      tokenStateFilter = 'all';
+      const search = document.getElementById('tokenSearch');
+      if (search) search.value = '';
+      document.querySelectorAll('#tokenFilters .token-filter').forEach((b) => b.classList.toggle('is-on', b.dataset.state === 'all'));
+      renderPackageCards(deskPackages);
     }
 
     function openTokenOrder(btn) {
