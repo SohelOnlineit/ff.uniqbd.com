@@ -1447,7 +1447,21 @@
             <div class="key-row">
               <input type="text" id="setExtKey" readonly style="font-family:monospace;font-size:12px;" />
               <button type="button" class="btn btn-secondary btn-sm" onclick="copyExtKey('setExtKey')">Copy Key</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="renewKeys('extension')">Generate new</button>
               <a href="/uniqbd-ff-extension.zip" download class="btn btn-primary btn-sm" style="text-decoration:none;">Download</a>
+            </div>
+          </div>
+          <div class="info-box info-wide">
+            <div class="info-label">API key (for uniqbd.com)</div>
+            <div class="key-row">
+              <input type="text" id="setApiKey" readonly style="font-family:monospace;font-size:12px;" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="copyExtKey('setApiKey')">Copy</button>
+            </div>
+            <div class="info-label" style="margin-top:10px;">API secret (for uniqbd.com)</div>
+            <div class="key-row">
+              <input type="text" id="setApiSecret" readonly style="font-family:monospace;font-size:12px;" />
+              <button type="button" class="btn btn-secondary btn-sm" onclick="copyExtKey('setApiSecret')">Copy</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="renewKeys('api')">Generate new</button>
             </div>
           </div>
         </div>
@@ -2244,10 +2258,12 @@
       renderOrders();
 
       const s = d.security_info || {};
-      const keyBox = document.getElementById('setExtKey');
-      if (keyBox) {
-        keyBox.value = maskSecret(s.extension_key);
-        keyBox.dataset.full = s.extension_key || '';
+      for (const [id, value] of [['setExtKey', s.extension_key], ['setApiKey', s.api_key], ['setApiSecret', s.api_secret]]) {
+        const box = document.getElementById(id);
+        if (box) {
+          box.value = maskSecret(value);
+          box.dataset.full = value || '';
+        }
       }
       renderWebsite(d);
       } finally {
@@ -2654,6 +2670,17 @@
       loadDashboard();
     }
 
+    async function renewKeys(which) {
+      const what = which === 'api' ? 'API key and secret' : 'extension key';
+      const after = which === 'api'
+        ? 'uniqbd.com stops working until you save the new pair there.'
+        : 'Every extension stops working until you paste the new key into it.';
+      if (!confirm('Make a new ' + what + '? ' + after)) return;
+      const r = await api('/admin-api/keys', { method: 'POST', body: JSON.stringify({ which }) });
+      showToast(r.ok ? (r.message || 'New key made.') : (r.error || 'Could not make a new key.'));
+      if (r.ok && typeof loadDashboard === 'function') loadDashboard();
+    }
+
     function copyExtKey(id) {
       const box = document.getElementById(typeof id === 'string' ? id : 'setExtKey');
       const val = box ? String(box.dataset.full || box.getAttribute('data-full') || '') : '';
@@ -2661,7 +2688,7 @@
         showToast('Extension key is not loaded yet.');
         return;
       }
-      const done = () => showToast('Extension Key copied!');
+      const done = () => showToast('Copied!');
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(val).then(done).catch(() => {
           if (copyWithBox(val)) done();

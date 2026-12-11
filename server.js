@@ -507,6 +507,40 @@ function resellerRow() {
     FROM resellers ORDER BY id LIMIT 1`);
 }
 
+// The desk serves one shop (uniqbd.com). Its row holds the API key and secret that
+// uniqbd.com sends with each order, and the extension key the operators' extension uses.
+function newDeskKey(prefix) {
+  return prefix + crypto.randomBytes(24).toString('hex');
+}
+
+function ensureDeskReseller() {
+  if (pgOne('SELECT id FROM resellers ORDER BY id LIMIT 1')) return false;
+  pg(`INSERT INTO resellers (username, password_hash, shop_name, api_key, api_secret, extension_key, webhook_url, allowed_ips, is_active)
+    VALUES ('uniqbd', ${sqlString(hashPassword(crypto.randomBytes(24).toString('hex')))}, 'UniQbd',
+      ${sqlString(newDeskKey('uniqbd_live_'))}, ${sqlString(newDeskKey('uniqbd_sec_'))}, ${sqlString(newDeskKey('ext_'))},
+      'https://uniqbd.com/api/ff-webhook', '*', 1)`);
+  return true;
+}
+
+function regenerateDeskKeys(which) {
+  ensureDeskReseller();
+  const row = pgOne('SELECT id FROM resellers ORDER BY id LIMIT 1');
+  if (!row) return { status: 500, body: { ok: false, error: 'Could not create the keys.' } };
+  let sets;
+  let message;
+  if (which === 'extension') {
+    sets = [`extension_key = ${sqlString(newDeskKey('ext_'))}`];
+    message = 'New extension key made. Paste it into every extension.';
+  } else if (which === 'api') {
+    sets = [`api_key = ${sqlString(newDeskKey('uniqbd_live_'))}`, `api_secret = ${sqlString(newDeskKey('uniqbd_sec_'))}`];
+    message = 'New API key and secret made. Save them on uniqbd.com.';
+  } else {
+    return { status: 400, body: { ok: false, error: 'Unknown key.' } };
+  }
+  pg(`UPDATE resellers SET ${sets.join(', ')} WHERE id = ${Number(row.id)}`);
+  return { status: 200, body: { ok: true, message } };
+}
+
 function validChatId(value) {
   return /^-?\d{5,20}$/.test(String(value || '').trim());
 }
@@ -1612,7 +1646,7 @@ function dashboard() {
   const tokens = dashQuery('tokens', () => pgOne("SELECT COUNT(*) AS n FROM unipin_vouchers WHERE lower(status) = 'available'"), {}) || {};
   const balance = dashQuery('balance', () => pgOne('SELECT COALESCE(SUM(balance), 0) AS n FROM unipin_loaded_accounts'), {}) || {};
   const ext = dashQuery('extension', () => pgOne('SELECT last_seen_at FROM extension_status LIMIT 1'), {}) || {};
-  const keyRow = dashQuery('extension-key', () => pgOne('SELECT extension_key FROM resellers ORDER BY id LIMIT 1'), {}) || {};
+  const keyRow = dashQuery('extension-key', () => pgOne('SELECT extension_key, api_key, api_secret FROM resellers ORDER BY id LIMIT 1'), {}) || {};
   const reseller = dashQuery('reseller', () => pgOne(`
     SELECT allowed_ips, telegram_chat_id, telegram_alerts,
            (telegram_bot_token_encrypted IS NOT NULL AND position('aes256gcm' in telegram_bot_token_encrypted) = 1) AS telegram_has_token,
@@ -1656,6 +1690,8 @@ function dashboard() {
     orders,
     security_info: {
       extension_key: keyRow.extension_key || '',
+      api_key: keyRow.api_key || '',
+      api_secret: keyRow.api_secret || '',
       encryption: 'AES-256',
       auth_scheme: 'Bearer',
       allowed_ips: reseller.allowed_ips || '127.0.0.1',
@@ -2011,6 +2047,20 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (pathname === '/admin-api/keys' && req.method === 'POST') {
+    const username = readToken(req);
+    if (!username) return sendJson(res, 401, { ok: false });
+    try {
+      const body = JSON.parse(await readBody(req) || '{}');
+      const result = regenerateDeskKeys(String(body.which || ''));
+      if (result.status === 200) console.log('desk keys renewed:', String(body.which), 'by', username);
+      return sendJson(res, result.status, result.body);
+    } catch (err) {
+      console.error('key renew failed:', dbError(err));
+      return sendJson(res, 500, { ok: false, error: 'Could not make new keys.' });
+    }
+  }
+
   if (pathname === '/admin-api/backup' && req.method === 'GET') {
     if (!readToken(req)) return sendJson(res, 401, { ok: false });
     return sendBackup(res);
@@ -2347,6 +2397,12 @@ try {
   renameOldBrandNames();
 } catch (err) {
   console.error('rename old brand names:', dbError(err));
+}
+
+try {
+  if (ensureDeskReseller()) console.log('made the uniqbd.com shop row with new keys');
+} catch (err) {
+  console.error('shop row:', dbError(err));
 }
 
 try {
