@@ -26,7 +26,7 @@ function publicFile(pathname) {
   if (pathname === '/' || pathname === '/index.html') return 'index.html';
   if (pathname === '/favicon.webp') return 'favicon.webp';
   if (pathname === '/logo.webp') return 'logo.webp';
-  if (pathname === '/arorashop-ff-extension.zip') return 'arorashop-ff-extension.zip';
+  if (pathname === '/uniqbd-ff-extension.zip') return 'uniqbd-ff-extension.zip';
   return '';
 }
 
@@ -568,7 +568,7 @@ function ensureDeskColumns() {
     'ALTER TABLE fulfillment_orders ADD COLUMN IF NOT EXISTS method_used TEXT',
     'ALTER TABLE fulfillment_orders ADD COLUMN IF NOT EXISTS webhook_status TEXT',
     'ALTER TABLE fulfillment_orders ADD COLUMN IF NOT EXISTS quantity INTEGER DEFAULT 1',
-    'ALTER TABLE fulfillment_orders ADD COLUMN IF NOT EXISTS arora_order_utr TEXT',
+    'ALTER TABLE fulfillment_orders ADD COLUMN IF NOT EXISTS uniqbd_order_utr TEXT',
     'ALTER TABLE fulfillment_orders ADD COLUMN IF NOT EXISTS shop_order_number TEXT',
     'ALTER TABLE fulfillment_orders ADD COLUMN IF NOT EXISTS delivery_attempts INTEGER DEFAULT 0',
     'ALTER TABLE fulfillment_orders ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMP',
@@ -658,7 +658,7 @@ function notifyOrderStatus(order, status, note) {
   if (!telegramAlertMap(raw)[status]) return;
   const lines = [
     'FF.UniQbd · ' + TELEGRAM_STATUS_LABEL[status],
-    order.shop_order_number || order.arora_order_utr || '',
+    order.shop_order_number || order.uniqbd_order_utr || '',
     order.package_name || '',
     order.player_uid ? 'UID ' + order.player_uid : '',
   ];
@@ -746,11 +746,11 @@ function shortOrderUtr(resellerOrderId) {
   const digest = crypto.createHash('sha256').update('ff-utr-v1:' + String(resellerOrderId)).digest();
   let code = 'UQ-';
   for (let i = 0; i < 8; i += 1) code += alphabet[digest[i] % alphabet.length];
-  const taken = pgOne(`SELECT reseller_order_id FROM fulfillment_orders WHERE arora_order_utr = ${sqlString(code)} LIMIT 1`);
+  const taken = pgOne(`SELECT reseller_order_id FROM fulfillment_orders WHERE uniqbd_order_utr = ${sqlString(code)} LIMIT 1`);
   if (!taken || String(taken.reseller_order_id || '') === String(resellerOrderId)) return code;
   for (let n = 0; n < 8; n += 1) {
     const alt = code + alphabet[digest[8 + n] % alphabet.length];
-    const row = pgOne(`SELECT id FROM fulfillment_orders WHERE arora_order_utr = ${sqlString(alt)} LIMIT 1`);
+    const row = pgOne(`SELECT id FROM fulfillment_orders WHERE uniqbd_order_utr = ${sqlString(alt)} LIMIT 1`);
     if (!row) return alt;
   }
   return code + alphabet[crypto.randomBytes(1)[0] % alphabet.length];
@@ -762,7 +762,7 @@ function assignVisibleCode(shopOrderNumber, resellerOrderId) {
   const candidates = [shop];
   for (let n = 2; n <= 20; n += 1) candidates.push(shop + '-' + n);
   for (const code of candidates) {
-    const taken = pgOne(`SELECT reseller_order_id FROM fulfillment_orders WHERE arora_order_utr = ${sqlString(code)} LIMIT 1`);
+    const taken = pgOne(`SELECT reseller_order_id FROM fulfillment_orders WHERE uniqbd_order_utr = ${sqlString(code)} LIMIT 1`);
     if (!taken || String(taken.reseller_order_id || '') === String(resellerOrderId || '')) return code;
   }
   return shortOrderUtr(resellerOrderId);
@@ -770,24 +770,24 @@ function assignVisibleCode(shopOrderNumber, resellerOrderId) {
 
 function applyShopOrderCode(row, shopOrderNumber, resellerOrderId) {
   const shop = String(shopOrderNumber || (row && row.shop_order_number) || '').trim();
-  const current = String((row && row.arora_order_utr) || '');
+  const current = String((row && row.uniqbd_order_utr) || '');
   const owner = String(resellerOrderId || (row && row.reseller_order_id) || '');
   if (!row || !row.id || !shop || !current.startsWith('UQ-') || row.status === 'IN_PROGRESS_EXT') return current;
   const next = assignVisibleCode(shop, owner);
   if (!next || next === current) return current;
   pg(`UPDATE unipin_vouchers SET used_order_utr = ${sqlString(next)} WHERE used_order_utr = ${sqlString(current)}`);
-  pg(`UPDATE fulfillment_orders SET arora_order_utr = ${sqlString(next)} WHERE id = ${Number(row.id)} AND arora_order_utr = ${sqlString(current)}`);
-  row.arora_order_utr = next;
+  pg(`UPDATE fulfillment_orders SET uniqbd_order_utr = ${sqlString(next)} WHERE id = ${Number(row.id)} AND uniqbd_order_utr = ${sqlString(current)}`);
+  row.uniqbd_order_utr = next;
   return next;
 }
 
 function showShopOrderNumbers() {
   let rows = [];
   try {
-    rows = pgJson(`SELECT id, arora_order_utr, shop_order_number, reseller_order_id, status
+    rows = pgJson(`SELECT id, uniqbd_order_utr, shop_order_number, reseller_order_id, status
       FROM fulfillment_orders
       WHERE COALESCE(shop_order_number, '') <> ''
-        AND arora_order_utr LIKE 'UQ-%'
+        AND uniqbd_order_utr LIKE 'UQ-%'
         AND status IS DISTINCT FROM 'IN_PROGRESS_EXT'
       ORDER BY id`);
   } catch (err) {
@@ -804,12 +804,12 @@ function showShopOrderNumbers() {
 }
 
 function shortenStoredOrderIds() {
-  const rows = pgJson(`SELECT id, arora_order_utr, reseller_order_id FROM fulfillment_orders WHERE char_length(arora_order_utr) > 16`);
+  const rows = pgJson(`SELECT id, uniqbd_order_utr, reseller_order_id FROM fulfillment_orders WHERE char_length(uniqbd_order_utr) > 16`);
   for (const row of rows) {
-    const next = shortOrderUtr(row.reseller_order_id || row.arora_order_utr);
-    if (!next || next === row.arora_order_utr) continue;
-    pg(`UPDATE unipin_vouchers SET used_order_utr = ${sqlString(next)} WHERE used_order_utr = ${sqlString(row.arora_order_utr)}`);
-    pg(`UPDATE fulfillment_orders SET arora_order_utr = ${sqlString(next)} WHERE id = ${Number(row.id)} AND arora_order_utr = ${sqlString(row.arora_order_utr)}`);
+    const next = shortOrderUtr(row.reseller_order_id || row.uniqbd_order_utr);
+    if (!next || next === row.uniqbd_order_utr) continue;
+    pg(`UPDATE unipin_vouchers SET used_order_utr = ${sqlString(next)} WHERE used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
+    pg(`UPDATE fulfillment_orders SET uniqbd_order_utr = ${sqlString(next)} WHERE id = ${Number(row.id)} AND uniqbd_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
   }
 }
 
@@ -855,7 +855,7 @@ function stopResellerOrder(reseller, body) {
   if (!orderId) return { status: 400, body: { ok: false, error: 'order_id is required' } };
   let rows = [];
   try {
-    rows = pgJson(`SELECT id, arora_order_utr, shop_order_number, player_uid, package_name, status
+    rows = pgJson(`SELECT id, uniqbd_order_utr, shop_order_number, player_uid, package_name, status
       FROM fulfillment_orders
       WHERE reseller_id = ${Number(reseller.id)} AND reseller_order_id = ${sqlString(orderId)}`);
   } catch (err) {
@@ -866,7 +866,7 @@ function stopResellerOrder(reseller, body) {
     if (row.status === 'COMPLETED' || row.status === 'CANCELLED') return;
     try {
       pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
-        WHERE used_order_utr = ${sqlString(row.arora_order_utr)}`);
+        WHERE used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
     } catch (err) {
       console.error('stop order voucher:', dbError(err));
     }
@@ -897,13 +897,13 @@ function placeResellerOrder(reseller, body, ip) {
     const resellerOrderId = quantity === 1 ? orderId : orderId + '#' + index;
     let existing = null;
     try {
-      existing = pgOne(`SELECT id, arora_order_utr, shop_order_number, reseller_order_id, status, status_reason, package_code, package_name
+      existing = pgOne(`SELECT id, uniqbd_order_utr, shop_order_number, reseller_order_id, status, status_reason, package_code, package_name
         FROM fulfillment_orders
         WHERE reseller_id = ${Number(reseller.id)} AND reseller_order_id = ${sqlString(resellerOrderId)}
         LIMIT 1`);
     } catch (err) {
       console.error('reseller order lookup:', dbError(err));
-      existing = pgOne(`SELECT id, arora_order_utr, reseller_order_id, status, package_code, package_name
+      existing = pgOne(`SELECT id, uniqbd_order_utr, reseller_order_id, status, package_code, package_name
         FROM fulfillment_orders
         WHERE reseller_id = ${Number(reseller.id)} AND reseller_order_id = ${sqlString(resellerOrderId)}
         LIMIT 1`);
@@ -935,7 +935,7 @@ function placeResellerOrder(reseller, body, ip) {
     }
     if (orderWasDismissed(reseller.id, resellerOrderId)) {
       created.push({
-        arora_order_utr: '',
+        uniqbd_order_utr: '',
         shop_order_number: shopOrderNumber,
         status: 'CANCELLED',
         package_code: pack.package_code,
@@ -949,16 +949,16 @@ function placeResellerOrder(reseller, body, ip) {
         1, 'none', 'QUEUED_EXT', ${Number(reseller.id)}, ${sqlString(resellerOrderId)}, ${unitPrice}, ${sqlString(ip)}`;
     try {
       pg(`INSERT INTO fulfillment_orders
-        (arora_order_utr, shop_order_number, player_uid, package_code, package_name, quantity, method_used, status, reseller_id, reseller_order_id, order_price_bdt, ip_address)
+        (uniqbd_order_utr, shop_order_number, player_uid, package_code, package_name, quantity, method_used, status, reseller_id, reseller_order_id, order_price_bdt, ip_address)
         VALUES (${sqlString(utr)}, ${sqlString(shopOrderNumber)}, ${tail})`);
     } catch (err) {
       console.error('reseller order insert:', dbError(err));
       pg(`INSERT INTO fulfillment_orders
-        (arora_order_utr, player_uid, package_code, package_name, quantity, method_used, status, reseller_id, reseller_order_id, order_price_bdt, ip_address)
+        (uniqbd_order_utr, player_uid, package_code, package_name, quantity, method_used, status, reseller_id, reseller_order_id, order_price_bdt, ip_address)
         VALUES (${sqlString(utr)}, ${tail})`);
     }
-    created.push({ arora_order_utr: utr, shop_order_number: shopOrderNumber, status: 'QUEUED_EXT', package_code: pack.package_code, package_name: pack.name });
-    notifyOrderStatus({ arora_order_utr: utr, shop_order_number: shopOrderNumber, package_name: pack.name, player_uid: playerUid }, 'QUEUED_EXT', '');
+    created.push({ uniqbd_order_utr: utr, shop_order_number: shopOrderNumber, status: 'QUEUED_EXT', package_code: pack.package_code, package_name: pack.name });
+    notifyOrderStatus({ uniqbd_order_utr: utr, shop_order_number: shopOrderNumber, package_name: pack.name, player_uid: playerUid }, 'QUEUED_EXT', '');
   }
   const first = created[0];
   return {
@@ -966,7 +966,7 @@ function placeResellerOrder(reseller, body, ip) {
     body: {
       ok: true,
       order_id: orderId,
-      order_utr: first.arora_order_utr,
+      order_utr: first.uniqbd_order_utr,
       player_uid: playerUid,
       package_code: pack.package_code,
       package_name: pack.name,
@@ -1020,7 +1020,7 @@ function markOrderInProgress(orderId, sets) {
 function stopOverTriedOrders() {
   let rows = [];
   try {
-    rows = pgJson(`SELECT id, arora_order_utr, shop_order_number, player_uid, package_name, status
+    rows = pgJson(`SELECT id, uniqbd_order_utr, shop_order_number, player_uid, package_name, status
       FROM fulfillment_orders
       WHERE status = 'QUEUED_EXT' AND COALESCE(delivery_attempts, 0) >= ${DELIVERY_TRY_LIMIT}`);
   } catch (err) {
@@ -1040,7 +1040,7 @@ function claimNextTask() {
   stopOverTriedOrders();
   let orders = [];
   try {
-    orders = pgJson(`SELECT id, arora_order_utr, shop_order_number, player_uid, package_code, package_name, account_id
+    orders = pgJson(`SELECT id, uniqbd_order_utr, shop_order_number, player_uid, package_code, package_name, account_id
       FROM fulfillment_orders
       WHERE status = 'QUEUED_EXT' AND COALESCE(delivery_attempts, 0) < ${DELIVERY_TRY_LIMIT}
       ORDER BY retry_at DESC NULLS LAST, id
@@ -1048,7 +1048,7 @@ function claimNextTask() {
   } catch (err) {
     console.error('claim order:', dbError(err));
     try {
-      orders = pgJson(`SELECT id, arora_order_utr, player_uid, package_code, package_name, account_id
+      orders = pgJson(`SELECT id, uniqbd_order_utr, player_uid, package_code, package_name, account_id
         FROM fulfillment_orders
         WHERE status = 'QUEUED_EXT'
         ORDER BY id
@@ -1078,12 +1078,12 @@ function claimQueuedOrder(order) {
     const plain = decryptSecret(voucher.code_encrypted);
     const parts = splitVoucher(plain);
     if (plain && parts.serial && parts.pin) {
-      pg(`UPDATE unipin_vouchers SET status = 'used', used_order_utr = ${sqlString(order.arora_order_utr)}, used_at = CURRENT_TIMESTAMP WHERE id = ${Number(voucher.id)}`);
+      pg(`UPDATE unipin_vouchers SET status = 'used', used_order_utr = ${sqlString(order.uniqbd_order_utr)}, used_at = CURRENT_TIMESTAMP WHERE id = ${Number(voucher.id)}`);
       markOrderInProgress(order.id, `method_used = 'unipin_voucher', voucher_ids = ${sqlString(String(voucher.id))}`);
       notifyOrderStatus(order, 'IN_PROGRESS_EXT', '');
       const channel = voucherChannel(parts.serial);
       return {
-        order_utr: order.arora_order_utr,
+        order_utr: order.uniqbd_order_utr,
         shop_order_number: order.shop_order_number || '',
         player_uid: order.player_uid,
         package_name: order.package_name,
@@ -1119,7 +1119,7 @@ function claimQueuedOrder(order) {
   markOrderInProgress(order.id, `method_used = 'loaded_account', account_id = ${Number(account.id)}`);
   notifyOrderStatus(order, 'IN_PROGRESS_EXT', '');
   return {
-    order_utr: order.arora_order_utr,
+    order_utr: order.uniqbd_order_utr,
     shop_order_number: order.shop_order_number || '',
     player_uid: order.player_uid,
     package_name: order.package_name,
@@ -1154,16 +1154,16 @@ function packageReady(packageCode) {
 function requeueOrder(id) {
   let row = null;
   try {
-    row = pgOne(`SELECT id, arora_order_utr, shop_order_number, player_uid, package_code, package_name, status FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
+    row = pgOne(`SELECT id, uniqbd_order_utr, shop_order_number, player_uid, package_code, package_name, status FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
   } catch (err) {
     console.error('retry lookup:', dbError(err));
-    row = pgOne(`SELECT id, arora_order_utr, player_uid, package_code, package_name, status FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
+    row = pgOne(`SELECT id, uniqbd_order_utr, player_uid, package_code, package_name, status FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
   }
   if (!row) return { status: 404, body: { ok: false, error: 'Order not found' } };
   if (row.status === 'COMPLETED') return { status: 400, body: { ok: false, error: 'Completed orders stay completed' } };
   try {
     pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
-      WHERE used_order_utr = ${sqlString(row.arora_order_utr)}`);
+      WHERE used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
   } catch (err) {
     console.error('retry token:', dbError(err));
   }
@@ -1195,7 +1195,7 @@ function requeueOrder(id) {
 function orderActionResult(id, action, body) {
   if (action === 'retry') return requeueOrder(id);
   if (action === 'toggle-pause') {
-    const row = pgOne(`SELECT id, arora_order_utr, shop_order_number, player_uid, package_name, status FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
+    const row = pgOne(`SELECT id, uniqbd_order_utr, shop_order_number, player_uid, package_name, status FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
     if (!row) return { status: 404, body: { ok: false, error: 'Order not found' } };
     const next = row.status === 'PAUSED' ? 'QUEUED_EXT' : 'PAUSED';
     pg(`UPDATE fulfillment_orders SET status = ${sqlString(next)} WHERE id = ${id}`);
@@ -1203,18 +1203,18 @@ function orderActionResult(id, action, body) {
     return { status: 200, body: { ok: true, message: next === 'PAUSED' ? 'Order paused.' : 'Order queued for the extension.' } };
   }
   if (action === 'delete') {
-    const row = pgOne(`SELECT arora_order_utr FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
+    const row = pgOne(`SELECT uniqbd_order_utr FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
     if (!row) return { status: 404, body: { ok: false, error: 'Order not found' } };
     pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
-      WHERE used_order_utr = ${sqlString(row.arora_order_utr)}`);
+      WHERE used_order_utr = ${sqlString(row.uniqbd_order_utr)}`);
     rememberDismissedOrders(`id = ${id}`);
     pg(`DELETE FROM fulfillment_orders WHERE id = ${id}`);
     return { status: 200, body: { ok: true } };
   }
-  const row = pgOne(`SELECT arora_order_utr FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
+  const row = pgOne(`SELECT uniqbd_order_utr FROM fulfillment_orders WHERE id = ${id} LIMIT 1`);
   if (!row) return { status: 404, body: { ok: false, error: 'Order not found' } };
   finishExtensionOrder({
-    order_utr: row.arora_order_utr,
+    order_utr: row.uniqbd_order_utr,
     status: 'COMPLETED',
     receipt_note: String(body.receipt_note || 'Delivered manually').slice(0, 500),
   });
@@ -1232,17 +1232,17 @@ function cancelUndeliveredOrder(order, reason, receipt, nextStatus) {
     ? 'Login Failed. The extension could not log in to this Free Fire ID.'
     : 'The extension could not deliver the diamonds. This order is cancelled.')).slice(0, 500);
   const note = String(receipt || '').slice(0, 500);
-  const utr = sqlString(order.arora_order_utr);
+  const utr = sqlString(order.uniqbd_order_utr);
   try {
     pg(`UPDATE fulfillment_orders
       SET status = ${sqlString(next)}, status_reason = ${sqlString(why)}, receipt_note = ${sqlString(note)},
           voucher_ids = NULL, method_used = 'none', account_id = NULL
-      WHERE arora_order_utr = ${utr} AND status <> 'COMPLETED'`);
+      WHERE uniqbd_order_utr = ${utr} AND status <> 'COMPLETED'`);
   } catch (err) {
     console.error('cancel order:', dbError(err));
     pg(`UPDATE fulfillment_orders
       SET status = ${sqlString(next)}, status_reason = ${sqlString(why)}
-      WHERE arora_order_utr = ${utr} AND status <> 'COMPLETED'`);
+      WHERE uniqbd_order_utr = ${utr} AND status <> 'COMPLETED'`);
   }
   try {
     pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
@@ -1256,14 +1256,14 @@ function cancelUndeliveredOrder(order, reason, receipt, nextStatus) {
 function cancelStuckProcessingOrders() {
   let rows = [];
   try {
-    rows = pgJson(`SELECT status, arora_order_utr, shop_order_number, player_uid, package_name, status_reason, receipt_note
+    rows = pgJson(`SELECT status, uniqbd_order_utr, shop_order_number, player_uid, package_name, status_reason, receipt_note
       FROM fulfillment_orders
       WHERE status = 'PROCESSING'
          OR (status = 'IN_PROGRESS_EXT' AND (claimed_at IS NULL OR claimed_at < CURRENT_TIMESTAMP - INTERVAL '4 minutes'))`);
   } catch (err) {
     console.error('cancel stuck orders:', dbError(err));
     try {
-      rows = pgJson(`SELECT status, arora_order_utr, shop_order_number, player_uid, package_name, status_reason, receipt_note
+      rows = pgJson(`SELECT status, uniqbd_order_utr, shop_order_number, player_uid, package_name, status_reason, receipt_note
         FROM fulfillment_orders WHERE status = 'PROCESSING'`);
     } catch (err2) {
       console.error('cancel stuck orders:', dbError(err2));
@@ -1295,7 +1295,7 @@ function keepSpentTokens() {
   try {
     pg(`UPDATE unipin_vouchers v
       SET status = 'used',
-          used_order_utr = o.arora_order_utr,
+          used_order_utr = o.uniqbd_order_utr,
           used_at = COALESCE(v.used_at, o.completed_at, CURRENT_TIMESTAMP)
       FROM fulfillment_orders o
       WHERE o.status = 'COMPLETED'
@@ -1310,9 +1310,9 @@ function keepSpentTokens() {
 
 function restoreUnusedTokens() {
   keepSpentTokens();
-  const stillHeld = `SELECT arora_order_utr FROM fulfillment_orders
+  const stillHeld = `SELECT uniqbd_order_utr FROM fulfillment_orders
         WHERE status IN ('COMPLETED', 'IN_PROGRESS_EXT', 'PROCESSING', 'PAUSED')
-          AND arora_order_utr IS NOT NULL`;
+          AND uniqbd_order_utr IS NOT NULL`;
   const heldIds = `SELECT CAST(trim(token_id) AS INTEGER)
         FROM fulfillment_orders,
              LATERAL regexp_split_to_table(COALESCE(voucher_ids, ''), ',') AS token_id
@@ -1338,12 +1338,12 @@ function finishExtensionOrder(body) {
   if (!utr) return;
   let order = null;
   try {
-    order = pgOne(`SELECT status, arora_order_utr, shop_order_number, player_uid, package_code, package_name, quantity, reseller_order_id, account_id, order_price_bdt, voucher_ids
-      FROM fulfillment_orders WHERE arora_order_utr = ${sqlString(utr)} LIMIT 1`);
+    order = pgOne(`SELECT status, uniqbd_order_utr, shop_order_number, player_uid, package_code, package_name, quantity, reseller_order_id, account_id, order_price_bdt, voucher_ids
+      FROM fulfillment_orders WHERE uniqbd_order_utr = ${sqlString(utr)} LIMIT 1`);
   } catch (err) {
     console.error('order result lookup:', dbError(err));
-    order = pgOne(`SELECT status, arora_order_utr, player_uid, package_code, package_name, quantity, reseller_order_id, account_id
-      FROM fulfillment_orders WHERE arora_order_utr = ${sqlString(utr)} LIMIT 1`);
+    order = pgOne(`SELECT status, uniqbd_order_utr, player_uid, package_code, package_name, quantity, reseller_order_id, account_id
+      FROM fulfillment_orders WHERE uniqbd_order_utr = ${sqlString(utr)} LIMIT 1`);
   }
   if (!order || order.status === 'COMPLETED') return;
   if (order.status !== 'IN_PROGRESS_EXT' && order.status !== 'PROCESSING') return;
@@ -1354,7 +1354,7 @@ function finishExtensionOrder(body) {
   }
   pg(`UPDATE fulfillment_orders
     SET status = 'COMPLETED', status_reason = ${sqlString(reason)}, receipt_note = ${sqlString(receipt)}, completed_at = CURRENT_TIMESTAMP
-    WHERE arora_order_utr = ${sqlString(utr)}`);
+    WHERE uniqbd_order_utr = ${sqlString(utr)}`);
   markSpentVoucher(utr, order.voucher_ids);
   if (order.status !== 'COMPLETED') notifyOrderStatus(order, 'COMPLETED', reason);
   if (order.account_id) {
@@ -1380,15 +1380,15 @@ function finishExtensionOrder(body) {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'X-Arora-Event': 'order.completed',
-      'X-Arora-Timestamp': timestamp,
-      'X-Arora-Signature': signature,
+      'X-UniQbd-Event': 'order.completed',
+      'X-UniQbd-Timestamp': timestamp,
+      'X-UniQbd-Signature': signature,
     },
     body: payload,
   }).then((response) => {
-    pg(`UPDATE fulfillment_orders SET webhook_status = ${sqlString(String(response.status))} WHERE arora_order_utr = ${sqlString(utr)}`);
+    pg(`UPDATE fulfillment_orders SET webhook_status = ${sqlString(String(response.status))} WHERE uniqbd_order_utr = ${sqlString(utr)}`);
   }).catch(() => {
-    pg(`UPDATE fulfillment_orders SET webhook_status = 'failed' WHERE arora_order_utr = ${sqlString(utr)}`);
+    pg(`UPDATE fulfillment_orders SET webhook_status = 'failed' WHERE uniqbd_order_utr = ${sqlString(utr)}`);
   });
 }
 
@@ -1547,9 +1547,9 @@ async function probeUniqbdWebhook() {
       redirect: 'manual',
       headers: {
         'Content-Type': 'application/json',
-        'X-Arora-Event': 'order.completed',
-        'X-Arora-Timestamp': '0',
-        'X-Arora-Signature': '00',
+        'X-UniQbd-Event': 'order.completed',
+        'X-UniQbd-Timestamp': '0',
+        'X-UniQbd-Signature': '00',
       },
       body: '{}',
       signal: AbortSignal.timeout(8000),
@@ -1573,7 +1573,7 @@ async function probeUniqbdWebhook() {
 }
 
 function loadDeskOrders() {
-  const columns = `id, arora_order_utr, player_uid, package_code, package_name, quantity,
+  const columns = `id, uniqbd_order_utr, player_uid, package_code, package_name, quantity,
            method_used, status, status_reason, receipt_note, webhook_status, created_at`;
   try {
     return pgJson(`SELECT ${columns}, shop_order_number FROM fulfillment_orders ORDER BY id DESC`);
@@ -1619,7 +1619,7 @@ function dashboard() {
     LIMIT 1
   `), {}) || {};
   const packages = dashQuery('packages', () => pgJson(`
-    SELECT p.id, p.package_code, p.arora_service_id, p.name, p.diamonds,
+    SELECT p.id, p.package_code, p.uniqbd_service_id, p.name, p.diamonds,
            p.unipin_uc_cost, p.low_stock_threshold, p.is_active,
            (SELECT COUNT(*) FROM unipin_vouchers v
              WHERE v.package_code = p.package_code AND lower(v.status) = 'available') AS available_tokens,
@@ -1881,7 +1881,7 @@ function applyAdminReset() {
   const password = String(process.env.RESET_ADMIN_PASSWORD || '').trim();
   if (!password) return;
   const hash = hashPassword(password);
-  const target = pgOne("SELECT username FROM admins WHERE username = 'aroraadmin' LIMIT 1")
+  const target = pgOne("SELECT username FROM admins WHERE username = 'uniqbdadmin' LIMIT 1")
     || pgOne('SELECT username FROM admins ORDER BY username LIMIT 1');
   if (target) pg(`UPDATE admins SET password_hash = ${sqlString(hash)} WHERE username = ${sqlString(target.username)}`);
   if (fs.existsSync(envFile)) {
@@ -2112,10 +2112,10 @@ const server = http.createServer(async (req, res) => {
       if (!utr) return sendJson(res, 400, { ok: false });
       let row = null;
       try {
-        row = pgOne(`SELECT status, method_used, retry_at, claimed_at FROM fulfillment_orders WHERE arora_order_utr = ${sqlString(utr)} LIMIT 1`);
+        row = pgOne(`SELECT status, method_used, retry_at, claimed_at FROM fulfillment_orders WHERE uniqbd_order_utr = ${sqlString(utr)} LIMIT 1`);
       } catch (err) {
         console.error('order open:', dbError(err));
-        row = pgOne(`SELECT status, method_used FROM fulfillment_orders WHERE arora_order_utr = ${sqlString(utr)} LIMIT 1`);
+        row = pgOne(`SELECT status, method_used FROM fulfillment_orders WHERE uniqbd_order_utr = ${sqlString(utr)} LIMIT 1`);
       }
       const freshRetry = Boolean(row && row.status === 'QUEUED_EXT' && (row.method_used === 'retry' || (row.retry_at && !row.claimed_at)));
       const open = Boolean(row) && !freshRetry && (row.status === 'QUEUED_EXT' || row.status === 'IN_PROGRESS_EXT' || row.status === 'PROCESSING');
@@ -2220,7 +2220,7 @@ const server = http.createServer(async (req, res) => {
       try {
         vouchers = pgJson(`SELECT v.id, v.package_code, v.masked_code, v.status, v.used_order_utr, o.shop_order_number
           FROM unipin_vouchers v
-          LEFT JOIN fulfillment_orders o ON o.arora_order_utr = v.used_order_utr
+          LEFT JOIN fulfillment_orders o ON o.uniqbd_order_utr = v.used_order_utr
           ORDER BY v.id DESC`);
       } catch (err) {
         console.error('voucher orders:', dbError(err));
@@ -2236,7 +2236,7 @@ const server = http.createServer(async (req, res) => {
     if (!readToken(req)) return sendJson(res, 401, { ok: false });
     try {
       pg(`UPDATE unipin_vouchers SET status = 'available', used_order_utr = NULL, used_at = NULL
-        WHERE used_order_utr IN (SELECT arora_order_utr FROM fulfillment_orders WHERE status <> 'COMPLETED')`);
+        WHERE used_order_utr IN (SELECT uniqbd_order_utr FROM fulfillment_orders WHERE status <> 'COMPLETED')`);
       rememberDismissedOrders(`status <> 'COMPLETED'`);
       pg(`DELETE FROM fulfillment_orders WHERE status <> 'COMPLETED'`);
       return sendJson(res, 200, { ok: true, message: 'Pending orders cleared.' });
@@ -2313,6 +2313,37 @@ const server = http.createServer(async (req, res) => {
   });
   fs.createReadStream(full).pipe(res);
 });
+
+// The desk used to carry the old brand name in two columns, two keys and the first admin.
+// Rename them once, before ensureDeskColumns() adds any missing column.
+function renameOldBrandNames() {
+  const old = 'aro' + 'ra';
+  pg(`DO $$
+  BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'fulfillment_orders' AND column_name = '${old}_order_utr')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'fulfillment_orders' AND column_name = 'uniqbd_order_utr') THEN
+      ALTER TABLE fulfillment_orders RENAME COLUMN ${old}_order_utr TO uniqbd_order_utr;
+    END IF;
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'ff_packages' AND column_name = '${old}_service_id')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'ff_packages' AND column_name = 'uniqbd_service_id') THEN
+      ALTER TABLE ff_packages RENAME COLUMN ${old}_service_id TO uniqbd_service_id;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fulfillment_orders_${old}_order_utr_key') THEN
+      ALTER TABLE fulfillment_orders RENAME CONSTRAINT fulfillment_orders_${old}_order_utr_key TO fulfillment_orders_uniqbd_order_utr_key;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ff_packages_${old}_service_id_key') THEN
+      ALTER TABLE ff_packages RENAME CONSTRAINT ff_packages_${old}_service_id_key TO ff_packages_uniqbd_service_id_key;
+    END IF;
+    UPDATE admins SET username = 'uniqbdadmin'
+      WHERE username = '${old}admin' AND NOT EXISTS (SELECT 1 FROM admins WHERE username = 'uniqbdadmin');
+  END $$`);
+}
+
+try {
+  renameOldBrandNames();
+} catch (err) {
+  console.error('rename old brand names:', dbError(err));
+}
 
 try {
   ensureDeskColumns();

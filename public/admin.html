@@ -505,7 +505,7 @@
       allBody.innerHTML = d.all_orders.length ? d.all_orders.map((o) => `
         <tr>
           <td><b>${o.shop_name || 'Reseller #' + o.reseller_id}</b></td>
-          <td class="mono">${o.reseller_order_id || o.arora_order_utr}</td>
+          <td class="mono">${o.reseller_order_id || o.uniqbd_order_utr}</td>
           <td class="mono">${o.player_uid}</td>
           <td>${o.package_name} ×${o.quantity}</td>
           <td><b>${o.order_price_bdt} BDT</b></td>
@@ -611,7 +611,7 @@
 
       document.getElementById('mgOrdersBody').innerHTML = d.orders.length ? d.orders.map((o) => `
         <tr>
-          <td class="mono">${o.reseller_order_id || o.arora_order_utr}</td>
+          <td class="mono">${o.reseller_order_id || o.uniqbd_order_utr}</td>
           <td class="mono">${o.player_uid}</td>
           <td>${o.package_name} ×${o.quantity}</td>
           <td><b>${o.order_price_bdt} BDT</b></td>

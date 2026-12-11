@@ -1447,7 +1447,7 @@
             <div class="key-row">
               <input type="text" id="setExtKey" readonly style="font-family:monospace;font-size:12px;" />
               <button type="button" class="btn btn-secondary btn-sm" onclick="copyExtKey('setExtKey')">Copy Key</button>
-              <a href="/arorashop-ff-extension.zip" download class="btn btn-primary btn-sm" style="text-decoration:none;">Download</a>
+              <a href="/uniqbd-ff-extension.zip" download class="btn btn-primary btn-sm" style="text-decoration:none;">Download</a>
             </div>
           </div>
         </div>
@@ -1713,7 +1713,7 @@
       document.querySelectorAll('.topbar-title').forEach((title) => {
         title.textContent = titles[name] || 'Overview';
       });
-      localStorage.setItem('arora_active_tab', name);
+      localStorage.setItem('uniqbd_active_tab', name);
       setNavOpen(false);
       if (name === 'vouchers') loadVouchers();
     }
@@ -1840,7 +1840,7 @@
     }
 
     async function api(url, opts = {}) {
-      const savedToken = localStorage.getItem('arora_admin_token') || '';
+      const savedToken = localStorage.getItem('uniqbd_admin_token') || '';
       const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
       if (savedToken) {
         headers['Authorization'] = 'Bearer ' + savedToken;
@@ -1856,23 +1856,23 @@
 
     async function checkAuth() {
       // Optimistically show appView if token exists so refresh never flashes login
-      if (localStorage.getItem('arora_admin_token')) {
+      if (localStorage.getItem('uniqbd_admin_token')) {
         document.getElementById('loginView').classList.add('hidden');
         document.getElementById('appView').classList.remove('hidden');
       }
       const me = await api('/admin-api/me');
       if (me.ok) {
-        if (me.token) localStorage.setItem('arora_admin_token', me.token);
+        if (me.token) localStorage.setItem('uniqbd_admin_token', me.token);
         document.getElementById('loginView').classList.add('hidden');
         document.getElementById('appView').classList.remove('hidden');
-        const savedTab = localStorage.getItem('arora_active_tab') || 'website';
+        const savedTab = localStorage.getItem('uniqbd_active_tab') || 'website';
         const lastTab = ['website', 'orders', 'vouchers', 'accounts', 'settings'].includes(savedTab) ? savedTab : 'website';
         switchTab(lastTab, null);
         const secUser = document.getElementById('secUser');
         if (secUser) secUser.value = me.username || '';
         loadDashboard();
       } else {
-        localStorage.removeItem('arora_admin_token');
+        localStorage.removeItem('uniqbd_admin_token');
         document.getElementById('appView').classList.add('hidden');
         document.getElementById('loginView').classList.remove('hidden');
       }
@@ -1962,7 +1962,7 @@
         }),
       });
       if (r.ok) {
-        if (r.token) localStorage.setItem('arora_admin_token', r.token);
+        if (r.token) localStorage.setItem('uniqbd_admin_token', r.token);
         checkAuth();
       } else {
         document.getElementById('loginErr').textContent = r.error || 'Invalid username or password.';
@@ -2013,7 +2013,7 @@
       const err = document.getElementById('backupErr');
       if (err) err.textContent = '';
       try {
-        const savedToken = localStorage.getItem('arora_admin_token') || '';
+        const savedToken = localStorage.getItem('uniqbd_admin_token') || '';
         const res = await fetch('/admin-api/backups/' + name, {
           headers: savedToken ? { Authorization: 'Bearer ' + savedToken } : {},
           cache: 'no-store',
@@ -2037,7 +2037,7 @@
       if (btn) btn.disabled = true;
       if (err) err.textContent = '';
       try {
-        const savedToken = localStorage.getItem('arora_admin_token') || '';
+        const savedToken = localStorage.getItem('uniqbd_admin_token') || '';
         const res = await fetch('/admin-api/backup', {
           headers: savedToken ? { Authorization: 'Bearer ' + savedToken } : {},
           cache: 'no-store',
@@ -2061,7 +2061,7 @@
     }
 
     async function logout() {
-      localStorage.removeItem('arora_admin_token');
+      localStorage.removeItem('uniqbd_admin_token');
       await api('/admin-api/logout', { method: 'POST' });
       checkAuth();
     }
@@ -2072,7 +2072,7 @@
 
     function orderIdText(order) {
       const shop = String(order.shop_order_number || '').trim();
-      const code = shop || String(order.arora_order_utr || order.used_order_utr || '').trim();
+      const code = shop || String(order.uniqbd_order_utr || order.used_order_utr || '').trim();
       if (!code) return '';
       if (/^\d+$/.test(code)) return '#' + code;
       const pair = code.match(/^(\d+)-\d+$/);
@@ -2085,7 +2085,7 @@
       if (!typed) return true;
       const needle = typed.replace(/^#/, '');
       const shop = String(order.shop_order_number || '').trim().toLowerCase();
-      const utr = String(order.arora_order_utr || '').trim().toLowerCase();
+      const utr = String(order.uniqbd_order_utr || '').trim().toLowerCase();
       return shop === needle || shop.includes(needle) || utr.includes(typed) || orderIdText(order).toLowerCase().includes(typed);
     }
 
@@ -2538,7 +2538,7 @@
       const r = await api('/admin-api/packages/' + id, {
         method: 'PUT',
         body: JSON.stringify({
-          arora_service_id: document.getElementById('sid_' + id).value,
+          uniqbd_service_id: document.getElementById('sid_' + id).value,
           name: document.getElementById('pname_' + id).value,
           diamonds,
           unipin_uc_cost: document.getElementById('puc_' + id).value,
@@ -2802,7 +2802,7 @@
         }),
       });
       if (r.ok) {
-        if (r.token) localStorage.setItem('arora_admin_token', r.token);
+        if (r.token) localStorage.setItem('uniqbd_admin_token', r.token);
         userBox.value = r.username || userBox.value.trim();
         document.getElementById('secCurrent').value = '';
         document.getElementById('secNext').value = '';

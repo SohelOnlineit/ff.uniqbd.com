@@ -11,7 +11,7 @@ function shownOrder(task) {
 }
 
 function ensurePollAlarm() {
-  chrome.alarms.clear('aroraPollOrders');
+  chrome.alarms.clear('uniqbdPollOrders');
   chrome.alarms.create('uniqbdPollOrders', { periodInMinutes: 0.1 });
 }
 

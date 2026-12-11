@@ -1,7 +1,7 @@
 {
-  "name": "arorashop-ff-fulfillment-api",
+  "name": "uniqbd-ff-fulfillment-api",
   "version": "2.0.0",
-  "description": "AroraShop Private Secure Free Fire Auto-Fulfillment Engine",
+  "description": "UniQbd Private Secure Free Fire Auto-Fulfillment Engine",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

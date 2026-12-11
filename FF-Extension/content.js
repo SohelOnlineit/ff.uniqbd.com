@@ -55,7 +55,7 @@
     for (const sel of loaderSelectors) {
       const els = document.querySelectorAll(sel);
       for (const el of els) {
-        if (el.id === 'arora-ext-helper-bar' || el.closest('#arora-ext-helper-bar')) continue;
+        if (el.id === 'uniqbd-ext-helper-bar' || el.closest('#uniqbd-ext-helper-bar')) continue;
         if (isVisible(el)) return true;
       }
     }
@@ -120,7 +120,7 @@
     for (const sel of errSelectors) {
       const els = Array.from(document.querySelectorAll(sel));
       for (const el of els) {
-        if (el.id === 'arora-ext-helper-bar' || el.closest('#arora-ext-helper-bar')) continue;
+        if (el.id === 'uniqbd-ext-helper-bar' || el.closest('#uniqbd-ext-helper-bar')) continue;
         if (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') continue;
         if (!isVisible(el)) continue;
         const txt = (el.innerText || el.textContent || '').trim();
@@ -175,7 +175,7 @@
   // Always returns the DEEPEST (most specific) visible element matching regex
   function findDeepestByText(regex, root = document) {
     const all = Array.from(root.querySelectorAll('*')).filter((el) => {
-      if (el.id === 'arora-ext-helper-bar' || el.closest('#arora-ext-helper-bar')) return false;
+      if (el.id === 'uniqbd-ext-helper-bar' || el.closest('#uniqbd-ext-helper-bar')) return false;
       if (!isVisible(el)) return false;
       const txt = (el.innerText || el.textContent || '').trim();
       regex.lastIndex = 0;
@@ -221,10 +221,10 @@
   }
 
   function renderFloatingBar(task, statusText, isPaused) {
-    let bar = document.getElementById('arora-ext-helper-bar');
+    let bar = document.getElementById('uniqbd-ext-helper-bar');
     if (!bar) {
       bar = document.createElement('div');
-      bar.id = 'arora-ext-helper-bar';
+      bar.id = 'uniqbd-ext-helper-bar';
       bar.style.cssText =
         'position:fixed;top:12px;right:12px;z-index:2147483647;background:#111720;color:#f1f5f9;border:1px solid #15b48b;border-radius:12px;padding:12px 14px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:12px;box-shadow:0 12px 32px rgba(0,0,0,0.55);width:310px;';
       document.body.appendChild(bar);
@@ -246,13 +246,13 @@
         ${esc(statusText)}
       </div>
       <div style="display:flex;gap:6px;">
-        <button id="aroraExtResumeBtn" style="flex:1;background:#15b48b;color:#fff;border:none;border-radius:7px;padding:7px 8px;font-size:11px;font-weight:600;cursor:pointer;">Resume Step</button>
-        <button id="aroraExtDoneBtn" style="background:#1e293b;color:#34d399;border:1px solid rgba(52,211,153,0.35);border-radius:7px;padding:7px 8px;font-size:11px;font-weight:600;cursor:pointer;">Complete</button>
-        <button id="aroraExtErrBtn" style="background:rgba(239,68,68,0.15);color:#fca5a5;border:1px solid rgba(239,68,68,0.35);border-radius:7px;padding:7px 8px;font-size:11px;font-weight:600;cursor:pointer;">Error</button>
+        <button id="uniqbdExtResumeBtn" style="flex:1;background:#15b48b;color:#fff;border:none;border-radius:7px;padding:7px 8px;font-size:11px;font-weight:600;cursor:pointer;">Resume Step</button>
+        <button id="uniqbdExtDoneBtn" style="background:#1e293b;color:#34d399;border:1px solid rgba(52,211,153,0.35);border-radius:7px;padding:7px 8px;font-size:11px;font-weight:600;cursor:pointer;">Complete</button>
+        <button id="uniqbdExtErrBtn" style="background:rgba(239,68,68,0.15);color:#fca5a5;border:1px solid rgba(239,68,68,0.35);border-radius:7px;padding:7px 8px;font-size:11px;font-weight:600;cursor:pointer;">Error</button>
       </div>
     `;
 
-    document.getElementById('aroraExtResumeBtn').onclick = () => {
+    document.getElementById('uniqbdExtResumeBtn').onclick = () => {
       chrome.storage.local.get(['activeTask'], (res) => {
         if (!res.activeTask) return;
         const updated = { ...res.activeTask, pausedForCaptcha: false };
@@ -260,7 +260,7 @@
       });
     };
 
-    document.getElementById('aroraExtDoneBtn').onclick = () => {
+    document.getElementById('uniqbdExtDoneBtn').onclick = () => {
       chrome.runtime.sendMessage(
         {
           type: 'REPORT_ORDER_RESULT',
@@ -274,7 +274,7 @@
       );
     };
 
-    document.getElementById('aroraExtErrBtn').onclick = () => {
+    document.getElementById('uniqbdExtErrBtn').onclick = () => {
       const reason = prompt('Error reason (voucher will be returned to stock if unused):', 'Failed on Garena/UniPin');
       if (reason === null) return;
       chrome.runtime.sendMessage(
@@ -325,7 +325,7 @@
         try {
         const task = res.activeTask;
         if (!task) {
-          const oldBar = document.getElementById('arora-ext-helper-bar');
+          const oldBar = document.getElementById('uniqbd-ext-helper-bar');
           if (oldBar) oldBar.remove();
           stepBusy = false;
           return;
